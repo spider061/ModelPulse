@@ -1,0 +1,15 @@
+﻿__pycache__/
+*.pyc
+.venv/
+venv/
+.env
+*.db
+*.sqlite
+*.joblib
+*.pkl
+.DS_Store
+.vscode/
+backups/
+phase2_backup_*/
+*.zip
+*.before_docker_cleanup

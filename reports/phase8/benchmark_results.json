@@ -1,0 +1,116 @@
+[
+  {
+    "task": "classification",
+    "samples": 200,
+    "training_samples": 160,
+    "test_samples": 40,
+    "training_seconds": 1.6301,
+    "evaluation_seconds": 0.0131,
+    "drift_seconds": 0.01,
+    "candidate_count": 4,
+    "valid_artifacts": 4,
+    "evaluated_candidate": "LogisticRegression",
+    "drift_features": 8,
+    "peak_python_traced_mb": 1.078,
+    "metrics": {
+      "task_type": "classification",
+      "num_samples": 40,
+      "metrics": {
+        "accuracy": 0.8,
+        "precision": 0.7727,
+        "recall": 0.85,
+        "f1_score": 0.8095,
+        "roc_auc": null
+      },
+      "confusion_matrix": {
+        "true_negatives": 15,
+        "false_positives": 5,
+        "false_negatives": 3,
+        "true_positives": 17
+      }
+    },
+    "status": "PASS"
+  },
+  {
+    "task": "classification",
+    "samples": 1000,
+    "training_samples": 800,
+    "test_samples": 200,
+    "training_seconds": 1.3677,
+    "evaluation_seconds": 0.0159,
+    "drift_seconds": 0.0107,
+    "candidate_count": 4,
+    "valid_artifacts": 4,
+    "evaluated_candidate": "LogisticRegression",
+    "drift_features": 8,
+    "peak_python_traced_mb": 0.889,
+    "metrics": {
+      "task_type": "classification",
+      "num_samples": 200,
+      "metrics": {
+        "accuracy": 0.69,
+        "precision": 0.6939,
+        "recall": 0.68,
+        "f1_score": 0.6869,
+        "roc_auc": null
+      },
+      "confusion_matrix": {
+        "true_negatives": 70,
+        "false_positives": 30,
+        "false_negatives": 32,
+        "true_positives": 68
+      }
+    },
+    "status": "PASS"
+  },
+  {
+    "task": "regression",
+    "samples": 200,
+    "training_samples": 160,
+    "test_samples": 40,
+    "training_seconds": 0.9113,
+    "evaluation_seconds": 0.004,
+    "drift_seconds": 0.0112,
+    "candidate_count": 4,
+    "valid_artifacts": 4,
+    "evaluated_candidate": "LinearRegression",
+    "drift_features": 8,
+    "peak_python_traced_mb": 0.779,
+    "metrics": {
+      "task_type": "regression",
+      "num_samples": 40,
+      "metrics": {
+        "mse": 98.559,
+        "rmse": 9.9277,
+        "mae": 8.2773,
+        "r2_score": 0.9925
+      }
+    },
+    "status": "PASS"
+  },
+  {
+    "task": "regression",
+    "samples": 1000,
+    "training_samples": 800,
+    "test_samples": 200,
+    "training_seconds": 1.1548,
+    "evaluation_seconds": 0.0037,
+    "drift_seconds": 0.0109,
+    "candidate_count": 4,
+    "valid_artifacts": 4,
+    "evaluated_candidate": "LinearRegression",
+    "drift_features": 8,
+    "peak_python_traced_mb": 0.833,
+    "metrics": {
+      "task_type": "regression",
+      "num_samples": 200,
+      "metrics": {
+        "mse": 98.8313,
+        "rmse": 9.9414,
+        "mae": 7.9347,
+        "r2_score": 0.9957
+      }
+    },
+    "status": "PASS"
+  }
+]
