@@ -1,8 +1,12 @@
 ﻿import os
 from datetime import datetime
+from pathlib import Path
 
 import joblib
 import pandas as pd
+
+_PROJECT_ROOT = Path(__file__).resolve().parents[2]
+_MODELS_DIR = _PROJECT_ROOT / "data" / "models"
 from sklearn.ensemble import (
     RandomForestClassifier,
     GradientBoostingClassifier,
@@ -196,13 +200,11 @@ class CandidateTrainer:
                     "%Y%m%d_%H%M%S_%f"
                 )
 
-                model_path = os.path.join(
-                    "data",
-                    "models",
-                    f"candidate_{name.lower()}_{timestamp}.joblib"
+                model_path = str(
+                    _MODELS_DIR / f"candidate_{name.lower()}_{timestamp}.joblib"
                 )
 
-                os.makedirs(os.path.dirname(model_path), exist_ok=True)
+                _MODELS_DIR.mkdir(parents=True, exist_ok=True)
                 joblib.dump(pipeline, model_path)
 
                 results["candidates"][name] = {

@@ -28,7 +28,13 @@ def _load_record(record: Any) -> tuple[Any, dict]:
 
     path = Path(str(artifact_path))
     if not path.is_file():
-        raise FileNotFoundError(f"Model artifact does not exist: {path}")
+        # Fallback to checking data/models directory relative to PROJECT_ROOT
+        project_root = Path(__file__).resolve().parents[2]
+        alt_path = project_root / "data" / "models" / path.name
+        if alt_path.is_file():
+            path = alt_path
+        else:
+            raise FileNotFoundError(f"Model artifact does not exist: {path}")
 
     model = joblib.load(path)
     if not callable(getattr(model, "predict", None)):

@@ -98,3 +98,23 @@ def test_preprocessor_rejects_datetime_features():
 
     with pytest.raises(ValueError, match="Datetime"):
         build_preprocessor(X)
+
+
+def test_extract_datetime_features_decomposes_dates():
+    from app.core.preprocessing import extract_datetime_features
+
+    df = pd.DataFrame({
+        "date_col": pd.to_datetime(["2026-05-10", "2026-11-20"]),
+        "value": [10.5, 20.2]
+    })
+
+    processed = extract_datetime_features(df)
+    assert "date_col" not in processed.columns
+    assert "date_col_year" in processed.columns
+    assert "date_col_month" in processed.columns
+    assert "date_col_day" in processed.columns
+    assert "date_col_dayofweek" in processed.columns
+    assert list(processed["date_col_year"]) == [2026, 2026]
+    assert list(processed["date_col_month"]) == [5, 11]
+    assert "value" in processed.columns
+

@@ -22,15 +22,20 @@ st.caption(
     "champion promotion and rollback."
 )
 
-analysis = st.session_state.get("model_pulse_result")
+analysis = st.session_state.get("model_pulse_result") or st.session_state.get("analysis_result")
 
 if not isinstance(analysis, dict):
     st.warning(
         "No monitoring analysis is available. "
-        "Return to the Model Pulse dashboard, upload a dataset, "
+        "Return to the Model Pulse dashboard, configure a model and dataset, "
         "and run an analysis first."
     )
     st.stop()
+
+if "action" not in analysis and "recommended_action" in analysis:
+    analysis["action"] = analysis["recommended_action"]
+if "state" not in analysis and "decision_state" in analysis:
+    analysis["state"] = analysis["decision_state"]
 
 required = [
     "X_reference",
@@ -153,8 +158,44 @@ else:
 last_result = st.session_state.get("model_pulse_lifecycle_result")
 
 if last_result:
-    st.subheader("Latest retraining result")
-    st.json(last_result)
+    st.subheader("Latest retraining evaluation & candidate benchmarking")
+    
+    status = last_result.get("status")
+    promoted = last_result.get("promoted_model")
+    best = last_result.get("best_candidate")
+    primary_metric = last_result.get("primary_metric", "Metric")
+    
+    c_res1, c_res2, c_res3 = st.columns(3)
+    with c_res1:
+        st.metric("Retraining Status", status)
+    with c_res2:
+        if best:
+            st.metric(f"Best Challenger ({primary_metric})", f"{best.get('metric_value', 0):.4f}", help=best.get("model_name"))
+    with c_res3:
+        if promoted:
+            st.success(f"🏆 Promoted to Champion: {promoted.get('model_name')}")
+        else:
+            st.info(last_result.get("promotion_reason", "Candidate registered (not promoted)"))
+
+    # Show Candidate Comparison Table
+    registered_candidates = last_result.get("registered_models", [])
+    if registered_candidates:
+        st.markdown("#### Candidate Benchmark Performance")
+        cand_df = pd.DataFrame([
+            {
+                "Candidate Model": c.get("model_name"),
+                "Version ID": c.get("version"),
+                f"Score ({primary_metric})": round(c.get("metric_value", 0), 4),
+                "Status": "🏆 NEW CHAMPION" if (promoted and c.get("model_id") == promoted.get("model_id")) else "CANDIDATE",
+            }
+            for c in registered_candidates
+        ])
+        st.dataframe(cand_df, use_container_width=True, hide_index=True)
+        
+    st.info("💡 **Where to see your new model in action:** Open **Page 3 (Model Explainability & Deployment)** to test live predictions on this new Champion, or go back to the **Main Dashboard** where the active Champion is now updated!")
+
+    with st.expander("Inspect Raw Lifecycle Result"):
+        st.json(last_result)
 
 st.divider()
 

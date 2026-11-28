@@ -1,114 +1,114 @@
 [
   {
     "task": "classification",
-    "samples": 200,
-    "training_samples": 160,
-    "test_samples": 40,
-    "training_seconds": 1.6301,
-    "evaluation_seconds": 0.0131,
-    "drift_seconds": 0.01,
+    "samples": 100,
+    "training_samples": 80,
+    "test_samples": 20,
+    "training_seconds": 2.066,
+    "evaluation_seconds": 0.0231,
+    "drift_seconds": 0.0176,
     "candidate_count": 4,
     "valid_artifacts": 4,
     "evaluated_candidate": "LogisticRegression",
     "drift_features": 8,
-    "peak_python_traced_mb": 1.078,
+    "peak_python_traced_mb": 1.06,
     "metrics": {
       "task_type": "classification",
-      "num_samples": 40,
+      "num_samples": 20,
       "metrics": {
-        "accuracy": 0.8,
-        "precision": 0.7727,
-        "recall": 0.85,
-        "f1_score": 0.8095,
+        "accuracy": 0.45,
+        "precision": 0.4615,
+        "recall": 0.6,
+        "f1_score": 0.5217,
         "roc_auc": null
       },
       "confusion_matrix": {
-        "true_negatives": 15,
-        "false_positives": 5,
-        "false_negatives": 3,
-        "true_positives": 17
+        "true_negatives": 3,
+        "false_positives": 7,
+        "false_negatives": 4,
+        "true_positives": 6
       }
     },
     "status": "PASS"
   },
   {
     "task": "classification",
-    "samples": 1000,
-    "training_samples": 800,
-    "test_samples": 200,
-    "training_seconds": 1.3677,
-    "evaluation_seconds": 0.0159,
-    "drift_seconds": 0.0107,
+    "samples": 500,
+    "training_samples": 400,
+    "test_samples": 100,
+    "training_seconds": 2.009,
+    "evaluation_seconds": 0.0269,
+    "drift_seconds": 0.0311,
     "candidate_count": 4,
     "valid_artifacts": 4,
     "evaluated_candidate": "LogisticRegression",
     "drift_features": 8,
-    "peak_python_traced_mb": 0.889,
+    "peak_python_traced_mb": 0.848,
     "metrics": {
       "task_type": "classification",
-      "num_samples": 200,
+      "num_samples": 100,
       "metrics": {
-        "accuracy": 0.69,
-        "precision": 0.6939,
+        "accuracy": 0.67,
+        "precision": 0.6667,
         "recall": 0.68,
-        "f1_score": 0.6869,
+        "f1_score": 0.6733,
         "roc_auc": null
       },
       "confusion_matrix": {
-        "true_negatives": 70,
-        "false_positives": 30,
-        "false_negatives": 32,
-        "true_positives": 68
+        "true_negatives": 33,
+        "false_positives": 17,
+        "false_negatives": 16,
+        "true_positives": 34
       }
     },
     "status": "PASS"
   },
   {
     "task": "regression",
-    "samples": 200,
-    "training_samples": 160,
-    "test_samples": 40,
-    "training_seconds": 0.9113,
-    "evaluation_seconds": 0.004,
-    "drift_seconds": 0.0112,
+    "samples": 100,
+    "training_samples": 80,
+    "test_samples": 20,
+    "training_seconds": 1.4361,
+    "evaluation_seconds": 0.0063,
+    "drift_seconds": 0.0184,
     "candidate_count": 4,
     "valid_artifacts": 4,
     "evaluated_candidate": "LinearRegression",
     "drift_features": 8,
-    "peak_python_traced_mb": 0.779,
+    "peak_python_traced_mb": 0.759,
     "metrics": {
       "task_type": "regression",
-      "num_samples": 40,
+      "num_samples": 20,
       "metrics": {
-        "mse": 98.559,
-        "rmse": 9.9277,
-        "mae": 8.2773,
-        "r2_score": 0.9925
+        "mse": 197.3206,
+        "rmse": 14.0471,
+        "mae": 11.7069,
+        "r2_score": 0.972
       }
     },
     "status": "PASS"
   },
   {
     "task": "regression",
-    "samples": 1000,
-    "training_samples": 800,
-    "test_samples": 200,
-    "training_seconds": 1.1548,
-    "evaluation_seconds": 0.0037,
-    "drift_seconds": 0.0109,
+    "samples": 500,
+    "training_samples": 400,
+    "test_samples": 100,
+    "training_seconds": 1.8112,
+    "evaluation_seconds": 0.0072,
+    "drift_seconds": 0.0163,
     "candidate_count": 4,
     "valid_artifacts": 4,
     "evaluated_candidate": "LinearRegression",
     "drift_features": 8,
-    "peak_python_traced_mb": 0.833,
+    "peak_python_traced_mb": 0.79,
     "metrics": {
       "task_type": "regression",
-      "num_samples": 200,
+      "num_samples": 100,
       "metrics": {
-        "mse": 98.8313,
-        "rmse": 9.9414,
-        "mae": 7.9347,
-        "r2_score": 0.9957
+        "mse": 110.952,
+        "rmse": 10.5334,
+        "mae": 8.5895,
+        "r2_score": 0.9945
       }
     },
     "status": "PASS"

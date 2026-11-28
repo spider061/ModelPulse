@@ -1,5 +1,5 @@
 task,samples,training_seconds,evaluation_seconds,drift_seconds,candidate_count,valid_artifacts,evaluated_candidate,drift_features,peak_python_traced_mb,status
-classification,200,1.6301,0.0131,0.01,4,4,LogisticRegression,8,1.078,PASS
-classification,1000,1.3677,0.0159,0.0107,4,4,LogisticRegression,8,0.889,PASS
-regression,200,0.9113,0.004,0.0112,4,4,LinearRegression,8,0.779,PASS
-regression,1000,1.1548,0.0037,0.0109,4,4,LinearRegression,8,0.833,PASS
+classification,100,2.066,0.0231,0.0176,4,4,LogisticRegression,8,1.06,PASS
+classification,500,2.009,0.0269,0.0311,4,4,LogisticRegression,8,0.848,PASS
+regression,100,1.4361,0.0063,0.0184,4,4,LinearRegression,8,0.759,PASS
+regression,500,1.8112,0.0072,0.0163,4,4,LinearRegression,8,0.79,PASS

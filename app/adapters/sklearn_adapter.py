@@ -1,6 +1,8 @@
 ﻿import pandas as pd
 import joblib
-from typing import Dict, Any, Tuple
+from typing import Dict, Any, Tuple, Optional, Union
+from pathlib import Path
+import io
 from .base import ModelAdapter
 
 
@@ -9,13 +11,29 @@ class SklearnAdapter(ModelAdapter):
 
     def __init__(
         self,
-        model_path: str,
-        expected_features: list,
-        model_name: str,
+        model_path: Union[str, Path, Any],
+        expected_features: Optional[list] = None,
+        model_name: str = "SklearnModel",
         version: str = "1.0.0"
     ):
-        self.model = joblib.load(model_path)
-        self.expected_features = list(expected_features)
+        if hasattr(model_path, "predict"):
+            self.model = model_path
+        elif hasattr(model_path, "read") or isinstance(model_path, (io.BytesIO, io.BufferedReader)):
+            self.model = joblib.load(model_path)
+        else:
+            self.model = joblib.load(str(model_path))
+
+        if expected_features is None:
+            expected = getattr(self.model, "feature_names_in_", None)
+            if expected is None and hasattr(self.model, "named_steps"):
+                for step in self.model.named_steps.values():
+                    expected = getattr(step, "feature_names_in_", None)
+                    if expected is not None:
+                        break
+            self.expected_features = list(expected) if expected is not None else []
+        else:
+            self.expected_features = list(expected_features)
+
         self.model_name = model_name
         self.version = version
 
@@ -29,8 +47,10 @@ class SklearnAdapter(ModelAdapter):
         if not is_valid:
             raise ValueError(f"Input validation failed: {message}")
 
-        # Always pass features to the model in its expected order.
-        return X.loc[:, self.expected_features]
+        # If expected features are known, pass features to the model in expected order.
+        if self.expected_features:
+            return X.loc[:, self.expected_features]
+        return X
 
     def predict(self, X: pd.DataFrame) -> pd.Series:
         prepared = self._prepare_input(X)

@@ -4,8 +4,12 @@
 venv/
 .env
 *.db
+*.db-wal
+*.db-shm
 *.sqlite
+*.lock
 *.joblib
+!data/models/customer_churn_champion.joblib
 *.pkl
 .DS_Store
 .vscode/

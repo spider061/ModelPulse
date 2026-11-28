@@ -14,60 +14,63 @@ from sklearn.datasets import make_classification
 from app.adapters.sklearn_adapter import SklearnAdapter
 
 
-print("1. Training a dummy model...")
+def test_sklearn_adapter_full():
+    print("1. Training a dummy model...")
 
-# Create dummy classification data
-X, y = make_classification(
-    n_samples=100,
-    n_features=5,
-    random_state=42
-)
+    # Create dummy classification data
+    X, y = make_classification(
+        n_samples=100,
+        n_features=5,
+        random_state=42
+    )
 
-feature_names = [f"feat_{i}" for i in range(5)]
-X_df = pd.DataFrame(X, columns=feature_names)
+    feature_names = [f"feat_{i}" for i in range(5)]
+    X_df = pd.DataFrame(X, columns=feature_names)
 
-# Train simple dummy model
-model = LogisticRegression()
-model.fit(X_df, y)
+    # Train simple dummy model
+    model = LogisticRegression()
+    model.fit(X_df, y)
 
-# Save model
-model_dir = ROOT_DIR / "data" / "models"
-model_dir.mkdir(parents=True, exist_ok=True)
+    # Save to temporary directory instead of polluting data/models
+    import tempfile
+    with tempfile.TemporaryDirectory() as tmpdir:
+        model_path = Path(tmpdir) / "test_model.pkl"
+        joblib.dump(model, model_path)
 
-model_path = model_dir / "dummy_model.pkl"
-joblib.dump(model, model_path)
+        print("2. Loading model via SklearnAdapter...")
 
-print("2. Loading model via SklearnAdapter...")
+        adapter = SklearnAdapter(
+            model_path=str(model_path),
+            expected_features=feature_names,
+            model_name="DummyFraudModel",
+            version="1.0.0"
+        )
 
-adapter = SklearnAdapter(
-    model_path=str(model_path),
-    expected_features=feature_names,
-    model_name="DummyFraudModel",
-    version="1.0.0"
-)
+        print("\n--- Testing Adapter Methods ---")
 
-print("\n--- Testing Adapter Methods ---")
+        # Test metadata
+        metadata = adapter.get_metadata()
+        assert metadata["model_name"] == "DummyFraudModel"
+        assert metadata["task_type"] == "classification"
 
-# Test metadata
-metadata = adapter.get_metadata()
-print("Metadata:")
-print(metadata)
+        # Create new incoming data
+        new_data = X_df.head(3)
 
-# Create new incoming data
-new_data = X_df.head(3)
+        # Test validation
+        is_valid, msg = adapter.validate_input(new_data)
+        assert is_valid is True
 
-# Test validation
-is_valid, msg = adapter.validate_input(new_data)
-print(f"\nValidation: {is_valid} - {msg}")
+        # Test predictions
+        preds = adapter.predict(new_data)
+        assert len(preds) == 3
 
-# Test predictions
-preds = adapter.predict(new_data)
-print("\nPredictions:")
-print(preds)
+        # Test probabilities
+        probs = adapter.predict_proba(new_data)
+        assert probs.shape == (3, 2)
 
-# Test probabilities
-probs = adapter.predict_proba(new_data)
-print("\nProbabilities:")
-print(probs)
+    print("\n[SUCCESS] The Adapter Pattern is working perfectly.")
 
-print("\n[SUCCESS] The Adapter Pattern is working perfectly.")
+
+if __name__ == "__main__":
+    test_sklearn_adapter_full()
+

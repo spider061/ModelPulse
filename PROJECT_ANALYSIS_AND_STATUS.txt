@@ -1,0 +1,102 @@
+================================================================================
+MODEL PULSE: OVERALL PROJECT ANALYSIS, WORK DONE, WHAT'S LEFT & FINAL STATE
+================================================================================
+Generated: 2026-11-28
+Current Branch: deploy
+Target Environment: Render Free Web Service Tier (512 MB RAM, 0.1 CPU, Ephemeral FS)
+
+--------------------------------------------------------------------------------
+1. PROJECT OVERVIEW & ARCHITECTURE
+--------------------------------------------------------------------------------
+Model Pulse is an end-to-end MLOps monitoring and model governance platform.
+Key Components:
+- Core Monitoring:
+  * Statistical drift detection using two-sample Kolmogorov-Smirnov (KS) test for
+    numerical features with Benjamini-Hochberg (BH) False Discovery Rate (FDR)
+    multi-testing correction (significance level alpha = 0.05, effect size >= 0.10).
+  * Total Variation Distance (TVD > 0.10) for categorical features.
+  * Data quality profiling (missing features, extra features, schema types, null rates).
+- Decision Engine:
+  * 4-state evidence-based state machine (HEALTHY, INVESTIGATING, DEGRADED, DATA_QUALITY_ISSUE).
+  * Prevents the "blind retraining" trap: only triggers retraining when true
+    performance degradation (> 0.05 performance_drop_threshold) occurs with drift.
+- Model Registry & Governance:
+  * SQLite persistence (Write-Ahead Logging mode).
+  * Strict Champion-Challenger tournament retraining with metric gating.
+  * One-click rollback with immutable audit event logging.
+- Presentation Interfaces:
+  * Multi-page Streamlit Dashboard (dashboard.py and 5 sub-pages in pages/).
+  * FastAPI REST Microservice (api/main.py) with Swagger docs and embedded portal.
+  * Standalone Streamlit Customer Portal (customer_portal.py).
+
+--------------------------------------------------------------------------------
+2. WHAT WE DID (COMPLETED WORK)
+--------------------------------------------------------------------------------
+[x] Phase 0 - Complete Audit & Environment Analysis:
+    - Checked Python version, dependencies, paths, entry points.
+    - Identified ephemeral filesystem constraints on Render free tier (DB & models wiped on spin-down).
+    - Identified lack of auto-seeding on fresh cold boot.
+    - Verified baseline pytest suite: 116 passed, 5 skipped (0 failures).
+    - Hardened git workflow: created isolated `deploy` branch.
+
+[x] Phase 1 - Self-Seeding Startup Architecture:
+    - Created `app/seed.py`:
+      * Trains CustomerChurnChampion v1.0.0 on cold start if registry is empty.
+      * Uses bundled reference baseline CSV with fixed random_state.
+      * Features cross-process concurrency safety using `filelock.FileLock`.
+      * Guarded by Streamlit `@st.cache_resource` so it executes once per container lifecycle.
+      * Uses relative project-root paths (`PROJECT_ROOT` / `DATA_DIR`) for Windows & Linux parity.
+      * Execution duration < 10 seconds (well under the 30-second target).
+    - Updated `app/training/trainer.py`:
+      * Replaced relative CWD path with resolved `_MODELS_DIR` based on `_PROJECT_ROOT`.
+    - Integrated `_ensure_self_seeded()` hook into `dashboard.py` and `pages/2_...`.
+
+--------------------------------------------------------------------------------
+3. WHAT'S LEFT TO DO
+--------------------------------------------------------------------------------
+[ ] Phase 2 - Resource & Correctness Verification Script:
+    - Create `scripts/verify_deploy.py` that runs headless and verifies checks A through G:
+      * Check A: Clean boot from zero state (DB & model deleted -> auto-seed verified).
+      * Check B: Healthy batch monitoring -> HEALTHY state, STABLE drift, action NONE.
+      * Check C: Drifted batch monitoring -> DEGRADED state, TRIGGER_RETRAIN, age/credit drift.
+      * Check D: Tournament retraining with approval -> challenger passes gate, promoted.
+      * Check E: Rollback -> previous champion restored with audit logging.
+      * Check F: Headless page load tests across all pages/ without exceptions.
+      * Check G: Peak memory profiling with psutil (< 400 MB) & retraining latency (< 60s).
+
+[ ] Phase 3 - Render Deployment Configuration & Dependency Pinning:
+    - `requirements.txt`: Pin minimal, mutually-compatible versions for Python 3.11.
+    - `.python-version`: Explicitly set to 3.11.9 for Render build system.
+    - `render.yaml`: Configure single free web service for Streamlit dashboard.
+    - `.streamlit/config.toml`: Headless configuration, disable CORS/XSRF for Render.
+    - `.gitignore`: Ensure SQLite DB, WAL, SHM, and candidate models are not committed.
+
+[ ] Phase 4 - Local Gate Execution & Convergence Loop:
+    - Run pytest + `scripts/verify_deploy.py` iteratively.
+    - Maintain iteration tracker table until all checks pass.
+    - Run clean-clone test in isolated temporary folder.
+
+[ ] Phase 5 - Hand-off Deliverables:
+    - Commit all changes to `deploy` branch.
+    - Prepare exact git push commands and Render service dashboard settings.
+    - Create 5-line live URL verification checklist.
+    - Write `DEPLOY_NOTES.md`.
+
+--------------------------------------------------------------------------------
+4. WHAT WILL BE THE FINAL STATE
+--------------------------------------------------------------------------------
+Upon project completion:
+1. One-Click Cloud Deployable:
+   - Pushing the `deploy` branch to GitHub and connecting to Render will build and deploy
+     the Streamlit monitoring platform automatically without manual intervention.
+2. Zero-Touch Cold Start Seeding:
+   - When Render boots up from cold start or idle spin-down, the app automatically initializes
+     the SQLite database, trains the baseline champion model, and registers it within seconds.
+3. Resource Safe:
+   - Memory consumption remains well within Render's 512 MB free tier ceiling (< 400 MB peak).
+   - Retraining and drift calculations complete quickly within the 0.1 CPU limit.
+4. Rock-Solid Governance:
+   - Statistical detection (KS + BH FDR + TVD), evidence-based decision state machine,
+     champion-challenger metric gates, and rollback safety remain 100% intact and verified
+     by 116+ automated unit tests and end-to-end integration scripts.
+================================================================================

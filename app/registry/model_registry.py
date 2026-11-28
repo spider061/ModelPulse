@@ -249,3 +249,32 @@ def get_registry_events(limit=100, db_path=None):
         """, (int(limit),)).fetchall()
 
     return [dict(row) for row in rows]
+
+
+def prune_unregistered_artifacts(db_path=None, dry_run=False):
+    """Delete model files in data/models not referenced in registry_models."""
+    initialize_database(db_path)
+    models_dir = PROJECT_ROOT / "data" / "models"
+    if not models_dir.exists():
+        return []
+
+    with _connect(db_path) as connection:
+        rows = connection.execute("SELECT artifact_path FROM registry_models").fetchall()
+        registered_paths = {Path(r["artifact_path"]).resolve() for r in rows if r["artifact_path"]}
+        registered_names = {Path(r["artifact_path"]).name for r in rows if r["artifact_path"]}
+
+    candidates = []
+    for file_path in models_dir.glob("*"):
+        if file_path.is_file() and file_path.suffix.lower() in {".joblib", ".pkl"}:
+            if file_path.resolve() not in registered_paths and file_path.name not in registered_names:
+                candidates.append(file_path)
+
+    if not dry_run:
+        for file_path in candidates:
+            try:
+                file_path.unlink(missing_ok=True)
+            except Exception:
+                pass
+
+    return [str(p) for p in candidates]
+

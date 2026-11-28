@@ -54,16 +54,26 @@ def field(record, key, default=""):
         return getattr(record, key, default)
 
 
+models = sorted(
+    models,
+    key=lambda m: (
+        0 if str(field(m, "status")).upper() == "CHAMPION" else 1,
+        -pd.to_datetime(field(m, "created_at", "1970-01-01")).timestamp()
+    )
+)
+
 options = {}
 for record in models:
     model_id = field(record, "model_id")
     if model_id is None:
         continue
+    is_champ = field(record, "status") == "CHAMPION"
     label = (
+        f"{'🏆 ' if is_champ else '🔹 '}"
         f"{field(record, 'model_name', 'Model')} | "
         f"{field(record, 'version', '?')} | "
         f"{field(record, 'task_type', '?')} | "
-        f"{field(record, 'status', '?')} | ID {model_id}"
+        f"{field(record, 'status', '?')} | ID {model_id[:8]}..."
     )
     options[label] = str(model_id)
 

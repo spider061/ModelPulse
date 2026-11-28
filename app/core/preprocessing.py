@@ -11,6 +11,43 @@ from pandas.api.types import (
 )
 
 
+def extract_datetime_features(df: pd.DataFrame) -> pd.DataFrame:
+    """
+    Automatically detect and decompose datetime columns into numerical features:
+    year, month, day, dayofweek.
+    Returns a new DataFrame with datetime columns decomposed into numerical components.
+    """
+    if not isinstance(df, pd.DataFrame):
+        raise TypeError("df must be a pandas DataFrame.")
+
+    result = df.copy()
+    for col in list(result.columns):
+        series = result[col]
+        if is_datetime64_any_dtype(series.dtype):
+            dt = pd.to_datetime(series)
+            result[f"{col}_year"] = dt.dt.year
+            result[f"{col}_month"] = dt.dt.month
+            result[f"{col}_day"] = dt.dt.day
+            result[f"{col}_dayofweek"] = dt.dt.dayofweek
+            result = result.drop(columns=[col])
+        elif series.dtype == object and not series.empty:
+            try:
+                sample = series.dropna().head(10)
+                if not sample.empty:
+                    pd.to_datetime(sample, errors="raise")
+                    full_parsed = pd.to_datetime(series, errors="coerce")
+                    if full_parsed.notna().sum() >= 0.8 * max(len(series.dropna()), 1):
+                        result[f"{col}_year"] = full_parsed.dt.year
+                        result[f"{col}_month"] = full_parsed.dt.month
+                        result[f"{col}_day"] = full_parsed.dt.day
+                        result[f"{col}_dayofweek"] = full_parsed.dt.dayofweek
+                        result = result.drop(columns=[col])
+            except (ValueError, TypeError, OverflowError):
+                pass
+
+    return result
+
+
 def build_preprocessor(X: pd.DataFrame) -> ColumnTransformer:
     """
     Build a leakage-safe preprocessing transformer for tabular data.

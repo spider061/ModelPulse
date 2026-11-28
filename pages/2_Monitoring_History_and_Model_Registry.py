@@ -12,6 +12,7 @@ from app.registry.model_registry import (
     promote_model,
     register_model,
     rollback_champion,
+    prune_unregistered_artifacts,
 )
 
 
@@ -23,6 +24,13 @@ st.set_page_config(
     page_icon="📊",
     layout="wide"
 )
+
+@st.cache_resource(show_spinner=False)
+def _ensure_self_seeded():
+    from app.seed import run_seed
+    return run_seed()
+
+_ensure_self_seeded()
 
 st.title("Monitoring History & Model Registry")
 st.caption("Persistent experiment history and controlled model version management.")
@@ -113,6 +121,16 @@ with registry_tab:
                 use_container_width=True,
                 hide_index=True
             )
+
+            col_prune, _ = st.columns([1, 2])
+            with col_prune:
+                if st.button("🧹 Clean Unused Artifacts", help="Delete unregistered .joblib/.pkl files from data/models"):
+                    deleted = prune_unregistered_artifacts(dry_run=False)
+                    if deleted:
+                        st.success(f"Cleaned up {len(deleted)} unreferenced artifact(s).")
+                        st.rerun()
+                    else:
+                        st.info("No unreferenced artifacts found.")
         else:
             st.info("No models registered yet.")
 

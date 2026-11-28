@@ -1,44 +1,44 @@
-﻿
-from __future__ import annotations
+﻿from __future__ import annotations
 
+import io
+import math
+import os
 import traceback
-from typing import Any
+from datetime import datetime
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Tuple
 
 import numpy as np
 import pandas as pd
 import plotly.express as px
 import plotly.graph_objects as go
 import streamlit as st
-from sklearn.compose import ColumnTransformer
-from sklearn.impute import SimpleImputer
-from sklearn.metrics import (
-    accuracy_score,
-    f1_score,
-    mean_absolute_error,
-    mean_squared_error,
-    r2_score,
-)
-from sklearn.model_selection import train_test_split
-from sklearn.pipeline import Pipeline
-from sklearn.preprocessing import OneHotEncoder, StandardScaler
-from sklearn.ensemble import (
-    RandomForestClassifier,
-    RandomForestRegressor,
-    GradientBoostingClassifier,
-    GradientBoostingRegressor,
-)
-from sklearn.linear_model import LogisticRegression, LinearRegression
-from sklearn.tree import DecisionTreeClassifier, DecisionTreeRegressor
+import joblib
 
+from app.core.preprocessing import extract_datetime_features
+from app.adapters.sklearn_adapter import SklearnAdapter
+from app.registry.model_registry import (
+    get_champion,
+    list_models,
+    register_model,
+    promote_model,
+)
+from app.registry.deployment import load_registered_model, predict_with_model
 from app.monitoring.drift import DriftDetector
+from app.monitoring.data_quality import (
+    validate_dataframe,
+    compare_schemas,
+    profile_dataframe,
+)
+from app.monitoring.alerts import generate_alerts, evaluate_run_health
 from app.decision_engine.engine import (
     DecisionEngine,
     ModelState,
     RecommendedAction,
 )
-from app.training.trainer import CandidateTrainer
 from app.evaluation.evaluator import ModelEvaluator
-from app.persistence.store import save_analysis_run
+from app.training.trainer import CandidateTrainer
+from app.persistence.store import save_analysis_run, PROJECT_ROOT
 
 
 # ============================================================
@@ -46,7 +46,7 @@ from app.persistence.store import save_analysis_run
 # ============================================================
 
 st.set_page_config(
-    page_title="Model Pulse | ML Monitoring",
+    page_title="Model Pulse | Real-World ML Monitoring",
     page_icon="⚡",
     layout="wide",
     initial_sidebar_state="expanded",
@@ -54,7 +54,19 @@ st.set_page_config(
 
 
 # ============================================================
-# THEME
+# SELF-SEEDING STARTUP (Ephemeral Cloud Deployment)
+# ============================================================
+
+@st.cache_resource(show_spinner=False)
+def _ensure_self_seeded():
+    from app.seed import run_seed
+    return run_seed()
+
+_ensure_self_seeded()
+
+
+# ============================================================
+# THEME STYLING
 # ============================================================
 
 st.markdown(
@@ -91,9 +103,9 @@ st.markdown(
     }
 
     .block-container {
-        padding-top: 2rem;
+        padding-top: 1.5rem;
         padding-bottom: 3rem;
-        max-width: 1500px;
+        max-width: 1550px;
     }
 
     [data-testid="stSidebar"] {
@@ -104,128 +116,126 @@ st.markdown(
     [data-testid="stMetric"] {
         background: linear-gradient(145deg, #14233a, #0e192b);
         border: 1px solid var(--border);
-        padding: 19px;
-        border-radius: 15px;
+        padding: 16px 20px;
+        border-radius: 14px;
+        box-shadow: 0 4px 14px rgba(0,0,0,0.25);
     }
 
     [data-testid="stMetricLabel"] {
         color: #a5b4ca !important;
+        font-size: 0.85rem !important;
     }
 
     [data-testid="stMetricValue"] {
         color: #f1f5ff !important;
         font-family: 'Space Grotesk', sans-serif;
+        font-size: 1.6rem !important;
     }
 
     .hero {
-        background: linear-gradient(115deg, #132b48, #10243b 55%, #103746);
-        border: 1px solid rgba(53, 213, 232, .25);
-        border-radius: 20px;
-        padding: 28px 32px;
-        margin-bottom: 24px;
+        background: linear-gradient(135deg, rgba(20, 35, 58, 0.9), rgba(11, 20, 35, 0.95));
+        border: 1px solid var(--border);
+        padding: 24px 28px;
+        border-radius: 16px;
+        margin-bottom: 22px;
+        position: relative;
+        overflow: hidden;
     }
 
-    .hero-title {
-        font-size: 34px;
-        font-weight: 700;
-        color: #f1f7ff;
-        margin: 0;
-    }
-
-    .hero-subtitle {
-        color: #a9bed5;
-        font-size: 14px;
-        margin-top: 7px;
+    .hero::before {
+        content: "";
+        position: absolute;
+        top: 0; left: 0; right: 0; height: 3px;
+        background: linear-gradient(90deg, #35d5e8, #5685ff);
     }
 
     .eyebrow {
-        color: #45d9e9;
-        font-size: 11px;
+        color: #35d5e8;
+        font-size: 0.75rem;
         font-weight: 700;
-        letter-spacing: 2px;
         text-transform: uppercase;
-        margin-bottom: 8px;
+        letter-spacing: 1.5px;
+        margin-bottom: 6px;
     }
 
-    .section-heading {
+    .hero-title {
         font-family: 'Space Grotesk', sans-serif;
-        font-size: 21px;
-        font-weight: 600;
-        margin: 12px 0 15px;
-        color: #eaf2ff;
+        font-size: 1.85rem;
+        font-weight: 700;
+        color: #ffffff;
+        margin-bottom: 6px;
+    }
+
+    .hero-subtitle {
+        color: #94a3b8;
+        font-size: 0.95rem;
+        max-width: 900px;
+        line-height: 1.45;
     }
 
     .info-card {
-        background: linear-gradient(145deg, #142238, #101a2b);
+        background: linear-gradient(145deg, #132238, #0e192a);
         border: 1px solid var(--border);
-        border-radius: 15px;
-        padding: 18px;
-        height: 100%;
+        border-radius: 14px;
+        padding: 18px 22px;
+        margin-bottom: 14px;
     }
 
     .info-label {
-        color: #9aabc3;
-        font-size: 12px;
-        margin-bottom: 7px;
+        font-size: 0.75rem;
+        color: #94a3b8;
+        text-transform: uppercase;
+        letter-spacing: 1.2px;
+        font-weight: 600;
     }
 
     .info-value {
-        color: #edf5ff;
-        font-size: 19px;
+        font-family: 'Space Grotesk', sans-serif;
+        font-size: 1.45rem;
         font-weight: 700;
+        color: #f1f5ff;
+        margin: 4px 0;
     }
 
     .info-description {
-        color: #93a4bc;
-        font-size: 12px;
-        margin-top: 6px;
+        font-size: 0.85rem;
+        color: #a0aec0;
+        line-height: 1.4;
     }
 
-    .status-pill {
+    .status-badge {
         display: inline-block;
-        padding: 6px 12px;
-        border-radius: 30px;
-        font-size: 12px;
+        padding: 4px 12px;
+        border-radius: 999px;
+        font-size: 0.75rem;
         font-weight: 700;
-        background: rgba(53, 213, 232, .12);
-        color: #52ddec;
-        border: 1px solid rgba(53, 213, 232, .25);
+        text-transform: uppercase;
+        letter-spacing: 1px;
     }
-
-    div.stButton > button[kind="primary"] {
-        background: linear-gradient(100deg, #168eaf, #386fe0);
-        border: none;
-        border-radius: 10px;
-        font-weight: 700;
-        color: white;
-        padding: 10px 20px;
-    }
-
-    div.stButton > button {
-        border-radius: 9px;
-    }
+    .status-healthy { background: rgba(54, 211, 153, 0.15); color: #36d399; border: 1px solid rgba(54, 211, 153, 0.4); }
+    .status-investigating { background: rgba(251, 191, 36, 0.15); color: #fbbf24; border: 1px solid rgba(251, 191, 36, 0.4); }
+    .status-degraded { background: rgba(251, 113, 133, 0.15); color: #fb7185; border: 1px solid rgba(251, 113, 133, 0.4); }
+    .status-quality { background: rgba(168, 85, 247, 0.15); color: #c084fc; border: 1px solid rgba(168, 85, 247, 0.4); }
 
     div[data-testid="stFileUploader"] {
-        background: rgba(18, 34, 55, .65);
+        background: rgba(18, 34, 55, .55);
         border: 1px dashed rgba(53, 213, 232, .35);
-        border-radius: 14px;
-        padding: 12px;
+        border-radius: 12px;
+        padding: 10px;
     }
 
     button[data-baseweb="tab"] {
         color: #a9b9ce;
+        font-weight: 500;
     }
 
     button[data-baseweb="tab"][aria-selected="true"] {
-        color: #48d8e9;
+        color: #35d5e8 !important;
+        font-weight: 700;
     }
 
     hr {
         border-color: var(--border);
-    }
-
-    footer {
-        visibility: hidden;
     }
     </style>
     """,
@@ -234,29 +244,37 @@ st.markdown(
 
 
 # ============================================================
-# SESSION STATE
+# SESSION STATE INITIALIZATION
 # ============================================================
 
 DEFAULT_STATE = {
     "done": False,
+    "workflow_mode": "monitor",
+    "active_model_name": None,
+    "active_model_version": None,
+    "active_model_id": None,
+    "active_model_object": None,
+    "task_type": "classification",
     "ref_df": None,
     "new_df": None,
-    "champ_metrics": {},
-    "champ_name": None,
-    "all_results": {},
-    "best_name": None,
-    "best_challenger": None,
-    "drift_report": {},
     "target_col": None,
     "feature_cols": [],
-    "task_type": "classification",
+    "has_production_labels": False,
+    "reference_metrics": {},
+    "new_metrics": {},
+    "performance_drop": 0.0,
+    "drift_report": {},
+    "quality_report": {},
+    "schema_report": {},
     "decision_state": None,
     "recommended_action": None,
     "decision_reason": "",
-    "performance_drop": 0.0,
-    "training_errors": {},
+    "health_score": 100,
+    "health_label": "Healthy",
+    "alerts": [],
+    "predictions_df": None,
     "analysis_result": {},
-    "dataset_name": None,
+    "model_pulse_result": {},
 }
 
 for key, value in DEFAULT_STATE.items():
@@ -265,444 +283,91 @@ for key, value in DEFAULT_STATE.items():
 
 
 # ============================================================
-# GENERAL HELPERS
+# HELPER FUNCTIONS
 # ============================================================
 
-def metric_table_value(value: Any) -> str:
-    if value is None:
+def get_badge_class(state_val: str) -> str:
+    s = str(state_val).upper()
+    if "HEALTHY" in s:
+        return "status-healthy"
+    if "INVESTIGATING" in s:
+        return "status-investigating"
+    if "DEGRADED" in s:
+        return "status-degraded"
+    if "QUALITY" in s:
+        return "status-quality"
+    return "status-investigating"
+
+
+def safe_format(val: Any, decimals: int = 4) -> str:
+    if val is None:
         return "N/A"
-
     try:
-        if pd.isna(value):
+        f = float(val)
+        if math.isnan(f) or math.isinf(f):
             return "N/A"
-        return f"{float(value):.4f}"
+        return f"{f:.{decimals}f}"
     except (TypeError, ValueError):
-        return str(value)
-
-
-def status_description(status: Any) -> str:
-    value = str(getattr(status, "value", status)).upper()
-
-    descriptions = {
-        "HEALTHY": "The model is operating within expected limits.",
-        "INVESTIGATING": "Potential model changes require closer monitoring.",
-        "DEGRADED": "Model performance or data behaviour indicates degradation.",
-        "DATA_QUALITY_ISSUE": "Input data quality needs investigation.",
-    }
-
-    return descriptions.get(value, "Review the monitoring results.")
-
-
-def align_new_features(
-    reference_df: pd.DataFrame,
-    new_df: pd.DataFrame,
-) -> tuple[pd.DataFrame, pd.DataFrame]:
-    common = [
-        column
-        for column in reference_df.columns
-        if column in new_df.columns
-    ]
-
-    return (
-        reference_df[common].copy(),
-        new_df[common].copy(),
-    )
-
-
-def prepare_dataset(
-    dataframe: pd.DataFrame,
-    target_col: str,
-) -> tuple[pd.DataFrame, pd.Series]:
-    cleaned = dataframe.copy()
-    cleaned = cleaned.replace([np.inf, -np.inf], np.nan)
-    cleaned = cleaned.dropna(subset=[target_col])
-
-    X = cleaned.drop(columns=[target_col])
-    y = cleaned[target_col]
-
-    # Remove columns that contain no useful information.
-    X = X.loc[:, X.nunique(dropna=False) > 1]
-
-    if X.empty:
-        raise ValueError("No usable feature columns were found.")
-
-    return X, y
-
-
-def metric_card(label: str, value: Any, description: str = ""):
-    st.markdown(
-        f"""
-        <div class="info-card">
-            <div class="info-label">{label}</div>
-            <div class="info-value">{value}</div>
-            <div class="info-description">{description}</div>
-        </div>
-        """,
-        unsafe_allow_html=True,
-    )
-
-
-def make_preprocessor(X: pd.DataFrame) -> ColumnTransformer:
-    numerical = X.select_dtypes(include=np.number).columns.tolist()
-    categorical = X.select_dtypes(exclude=np.number).columns.tolist()
-
-    transformers = []
-
-    if numerical:
-        numeric_pipeline = Pipeline(
-            steps=[
-                ("imputer", SimpleImputer(strategy="median")),
-                ("scaler", StandardScaler()),
-            ]
-        )
-        transformers.append(
-            ("numerical", numeric_pipeline, numerical)
-        )
-
-    if categorical:
-        categorical_pipeline = Pipeline(
-            steps=[
-                ("imputer", SimpleImputer(strategy="most_frequent")),
-                ("encoder", OneHotEncoder(handle_unknown="ignore")),
-            ]
-        )
-        transformers.append(
-            ("categorical", categorical_pipeline, categorical)
-        )
-
-    return ColumnTransformer(
-        transformers=transformers,
-        remainder="drop",
-    )
-
-
-def make_candidate_models(task_type: str) -> dict:
-    if task_type == "classification":
-        return {
-            "Logistic Regression": LogisticRegression(
-                max_iter=1500,
-                class_weight="balanced",
-            ),
-            "Decision Tree": DecisionTreeClassifier(
-                random_state=42,
-                max_depth=12,
-            ),
-            "Random Forest": RandomForestClassifier(
-                n_estimators=150,
-                random_state=42,
-                class_weight="balanced",
-                n_jobs=-1,
-            ),
-            "Gradient Boosting": GradientBoostingClassifier(
-                random_state=42,
-            ),
-        }
-
-    return {
-        "Linear Regression": LinearRegression(),
-        "Decision Tree": DecisionTreeRegressor(
-            random_state=42,
-            max_depth=12,
-        ),
-        "Random Forest": RandomForestRegressor(
-            n_estimators=150,
-            random_state=42,
-            n_jobs=-1,
-        ),
-        "Gradient Boosting": GradientBoostingRegressor(
-            random_state=42,
-        ),
-    }
-
-
-def calculate_metrics(
-    model,
-    X: pd.DataFrame,
-    y: pd.Series,
-    task_type: str,
-) -> dict:
-    predictions = model.predict(X)
-
-    if task_type == "classification":
-        return {
-            "accuracy": float(accuracy_score(y, predictions)),
-            "f1_score": float(
-                f1_score(y, predictions, average="weighted", zero_division=0)
-            ),
-        }
-
-    return {
-        "r2_score": float(r2_score(y, predictions)),
-        "mean_absolute_error": float(
-            mean_absolute_error(y, predictions)
-        ),
-        "mean_squared_error": float(
-            mean_squared_error(y, predictions)
-        ),
-    }
-
-
-def primary_metric(metrics: dict, task_type: str) -> tuple[str, float]:
-    key = "f1_score" if task_type == "classification" else "r2_score"
-    return key, float(metrics.get(key, 0.0))
-
-
-def train_candidate_models(
-    X_train: pd.DataFrame,
-    y_train: pd.Series,
-    task_type: str,
-) -> tuple[dict, dict]:
-    models = {}
-    errors = {}
-
-    for name, estimator in make_candidate_models(task_type).items():
-        try:
-            pipeline = Pipeline(
-                steps=[
-                    ("preprocessor", make_preprocessor(X_train)),
-                    ("model", estimator),
-                ]
-            )
-            pipeline.fit(X_train, y_train)
-            models[name] = pipeline
-
-        except Exception as exc:
-            errors[name] = str(exc)
-
-    return models, errors
-
-
-def run_analysis(
-    dataframe: pd.DataFrame,
-    target_col: str,
-    task_type: str,
-    test_size: float = 0.2,
-) -> dict:
-    if target_col not in dataframe.columns:
-        raise ValueError("The selected target column does not exist.")
-
-    X, y = prepare_dataset(dataframe, target_col)
-
-    if len(X) < 20:
-        raise ValueError(
-            "At least 20 usable rows are required for analysis."
-        )
-
-    stratify = None
-
-    if task_type == "classification":
-        if y.nunique() < 2:
-            raise ValueError("Classification requires at least two target classes.")
-
-        if y.value_counts().min() >= 2:
-            stratify = y
-
-    X_reference, X_new, y_reference, y_new = train_test_split(
-        X,
-        y,
-        test_size=test_size,
-        random_state=42,
-        stratify=stratify,
-    )
-
-    # Train the champion model on the reference partition.
-    X_train, X_test, y_train, y_test = train_test_split(
-        X_reference,
-        y_reference,
-        test_size=0.2,
-        random_state=42,
-        stratify=(
-            y_reference
-            if task_type == "classification"
-            and y_reference.value_counts().min() >= 2
-            else None
-        ),
-    )
-
-    candidate_models, training_errors = train_candidate_models(
-        X_train,
-        y_train,
-        task_type,
-    )
-
-    if not candidate_models:
-        raise RuntimeError(
-            "All candidate models failed. Check the dataset and target."
-        )
-
-    evaluator = ModelEvaluator()
-    candidate_results = {}
-
-    for name, model in candidate_models.items():
-        try:
-            metrics = calculate_metrics(
-                model,
-                X_test,
-                y_test,
-                task_type,
-            )
-
-            candidate_results[name] = {
-                "model": model,
-                "metrics": metrics,
-            }
-
-        except Exception as exc:
-            training_errors[name] = str(exc)
-
-    if not candidate_results:
-        raise RuntimeError("No candidate model could be evaluated.")
-
-    metric_name = (
-        "f1_score" if task_type == "classification" else "r2_score"
-    )
-
-    best_name = max(
-        candidate_results,
-        key=lambda name: candidate_results[name]["metrics"].get(
-            metric_name,
-            float("-inf"),
-        ),
-    )
-
-    champion = candidate_results[best_name]["model"]
-    champion_metrics = candidate_results[best_name]["metrics"]
-
-    # Evaluate the same champion against the held-out new partition.
-    reference_metrics = calculate_metrics(
-        champion,
-        X_test,
-        y_test,
-        task_type,
-    )
-
-    new_metrics = calculate_metrics(
-        champion,
-        X_new,
-        y_new,
-        task_type,
-    )
-
-    reference_value = reference_metrics.get(metric_name, 0.0)
-    new_value = new_metrics.get(metric_name, 0.0)
-
-    performance_drop = max(
-        0.0,
-        reference_value - new_value,
-    )
-
-    # Detect feature drift without including the target column.
-    detector = DriftDetector()
-    reference_features, new_features = align_new_features(
-        X_reference,
-        X_new,
-    )
-
-    drift_report = detector.detect(
-        reference_features,
-        new_features,
-    )
-
-    # Ask the decision engine to interpret the evidence.
-    engine = DecisionEngine(performance_drop_threshold=0.05)
-
-    decision_state, recommended_action, decision_reason = engine.evaluate(
-        drift_report=drift_report,
-        current_state=ModelState.HEALTHY,
-        performance_drop=performance_drop,
-    )
-
-    result = {
-        "task_type": task_type,
-        "target_col": target_col,
-        "feature_cols": list(X.columns),
-        "y_reference": y_reference.copy(),
-        "champ_name": best_name,
-        "champ_metrics": champion_metrics,
-        "reference_metrics": reference_metrics,
-        "new_metrics": new_metrics,
-        "performance_drop": performance_drop,
-        "all_results": {
-            name: item["metrics"]
-            for name, item in candidate_results.items()
-        },
-        "best_name": best_name,
-        "best_challenger": candidate_results[best_name]["model"],
-        "drift_report": drift_report,
-        "decision_state": decision_state,
-        "recommended_action": recommended_action,
-        "decision_reason": decision_reason,
-        "training_errors": training_errors,
-        "candidate_models": {
-            name: item["model"]
-            for name, item in candidate_results.items()
-        },
-        "reference_rows": len(X_reference),
-        "new_rows": len(X_new),
-    }
-
-    return result
+        return str(val)
 
 
 # ============================================================
-# DRIFT REPORT HELPERS
-# ============================================================
-
-def get_drift_summary(report: Any) -> dict:
-    if not isinstance(report, dict):
-        return {}
-
-    return report
-
-
-def drift_detected(report: dict) -> bool:
-    return bool(
-        report.get("overall_drift_detected", False)
-        or report.get("drift_detected", False)
-    )
-
-
-def get_decision_text(value: Any) -> str:
-    return str(getattr(value, "value", value))
-
-
-# ============================================================
-# SIDEBAR
+# SIDEBAR NAVIGATION & SETTINGS
 # ============================================================
 
 with st.sidebar:
     st.markdown("## ⚡ Model Pulse")
-    st.caption("Machine Learning Monitoring Platform")
+    st.caption("Production ML Monitoring & Governance")
     st.divider()
 
-    st.markdown("### Analysis configuration")
-    st.caption("Configure your dataset before running analysis.")
+    st.markdown("### Operational Mode")
+    workflow_mode = st.radio(
+        "Choose Mode",
+        options=["⚡ Monitor Existing Model", "🛠️ Bootstrap / Train Model"],
+        index=0 if st.session_state.workflow_mode == "monitor" else 1,
+        help="Switch between monitoring a deployed/pre-trained model vs. training an initial model from scratch.",
+    )
+    st.session_state.workflow_mode = "monitor" if "Monitor" in workflow_mode else "bootstrap"
 
-    test_size = st.slider(
-        "New data percentage",
-        min_value=10,
-        max_value=40,
-        value=20,
-        step=5,
-        help="Percentage of the dataset reserved as new data.",
+    st.divider()
+    st.markdown("### Engine Settings")
+    perf_drop_threshold = st.slider(
+        "Performance Drop Threshold",
+        min_value=0.01,
+        max_value=0.20,
+        value=0.05,
+        step=0.01,
+        format="%.2f",
+        help="Minimum metric degradation needed to flag model degradation.",
+    )
+
+    alpha_drift = st.slider(
+        "Drift Significance (α)",
+        min_value=0.01,
+        max_value=0.10,
+        value=0.05,
+        step=0.01,
+        format="%.2f",
+        help="Significance level for KS-test and multiple-testing corrections.",
     )
 
     st.divider()
+    st.markdown("### Active Champion")
+    champ_cls = get_champion("classification")
+    champ_reg = get_champion("regression")
 
-    st.markdown("### Platform modules")
-    st.markdown(
-        """
-        - Data ingestion
-        - Model evaluation
-        - Drift detection
-        - Decision engine
-        - Champion / Challenger
-        - Monitoring history
-        """
-    )
+    if champ_cls:
+        st.success(f"Classification: **{champ_cls['model_name']}** ({champ_cls['version']})")
+    else:
+        st.caption("Classification: *No champion registered*")
+
+    if champ_reg:
+        st.success(f"Regression: **{champ_reg['model_name']}** ({champ_reg['version']})")
+    else:
+        st.caption("Regression: *No champion registered*")
 
     st.divider()
-    st.caption("Model Pulse · ML Lifecycle Intelligence")
+    st.caption("Model Pulse v2.0 · Real-World ML Engine")
 
 
 # ============================================================
@@ -712,11 +377,11 @@ with st.sidebar:
 st.markdown(
     """
     <div class="hero">
-        <div class="eyebrow">MACHINE LEARNING OPERATIONS</div>
-        <div class="hero-title">Model Pulse</div>
+        <div class="eyebrow">ML MONITORING &amp; OBSERVABILITY PLATFORM</div>
+        <div class="hero-title">Model Pulse — Real-World ML Monitoring</div>
         <div class="hero-subtitle">
-            Monitor model performance, detect data drift,
-            evaluate challengers and make evidence-based decisions.
+            Inspect pre-trained models against live production batches, catch statistical feature drift, 
+            detect silent data quality degradation, and make evidence-based retraining decisions.
         </div>
     </div>
     """,
@@ -725,650 +390,818 @@ st.markdown(
 
 
 # ============================================================
-# DATA UPLOAD
+# WORKFLOW A: MONITOR EXISTING MODEL (PRIMARY REAL-WORLD FLOW)
 # ============================================================
 
-left, right = st.columns([1.5, 1])
+if st.session_state.workflow_mode == "monitor":
+    st.subheader("1. Configure Model & Monitoring Datasets")
 
-with left:
-    st.markdown(
-        '<div class="section-heading">Dataset ingestion</div>',
-        unsafe_allow_html=True,
-    )
+    col_model, col_ref, col_prod = st.columns(3)
 
-    uploaded_file = st.file_uploader(
-        "Upload your CSV dataset",
-        type=["csv"],
-        help="Upload a tabular dataset containing features and a target column.",
-    )
-
-with right:
-    st.markdown(
-        '<div class="section-heading">Platform status</div>',
-        unsafe_allow_html=True,
-    )
-
-    st.markdown(
-        """
-        <div class="info-card">
-            <div class="info-label">MONITORING ENGINE</div>
-            <div class="info-value">Ready</div>
-            <div class="info-description">
-                Waiting for dataset analysis
-            </div>
-        </div>
-        """,
-        unsafe_allow_html=True,
-    )
-
-
-if uploaded_file is not None:
-    try:
-        dataframe = pd.read_csv(uploaded_file)
-
-        if dataframe.empty:
-            st.error("The uploaded CSV contains no rows.")
-            st.stop()
-
-        dataframe.columns = dataframe.columns.astype(str)
-
-        st.success(
-            f"Dataset loaded: {uploaded_file.name} "
-            f"· {len(dataframe):,} rows · {len(dataframe.columns)} columns"
+    # 1. Model Selection
+    with col_model:
+        st.markdown("**A. Model Source**")
+        model_source = st.radio(
+            "Select Model Source",
+            options=["Registry Champion / Candidate", "Upload Pre-Trained File"],
+            label_visibility="collapsed",
         )
 
-        st.markdown(
-            '<div class="section-heading">Analysis settings</div>',
-            unsafe_allow_html=True,
-        )
+        selected_model_obj = None
+        selected_model_name = "CustomModel"
+        selected_model_version = "1.0.0"
+        selected_model_id = None
+        task_type = "classification"
 
-        settings_left, settings_right, settings_extra = st.columns(3)
+        if model_source == "Registry Champion / Candidate":
+            registered_list = list_models()
+            if not registered_list:
+                st.warning("No models found in the Registry. Upload a pre-trained file or switch to Bootstrap mode.")
+            else:
+                # Sort so that CHAMPION models are always at the top of the dropdown
+                registered_list = sorted(
+                    registered_list,
+                    key=lambda m: (
+                        0 if str(m.get("status")).upper() == "CHAMPION" else 1,
+                        -pd.to_datetime(m.get("created_at", "1970-01-01")).timestamp()
+                    )
+                )
 
-        with settings_left:
-            target_col = st.selectbox(
-                "Target column",
-                options=list(dataframe.columns),
-                index=len(dataframe.columns) - 1,
+                model_choices = {
+                    f"{'🏆 ' if m.get('status') == 'CHAMPION' else '🔹 '}{m['model_name']} ({m['version']}) [{m['status']}] - {m['task_type']}": m
+                    for m in registered_list
+                }
+                chosen_key = st.selectbox("Choose registered model", list(model_choices.keys()), index=0)
+                m_record = model_choices[chosen_key]
+
+                try:
+                    loaded_model, metadata = load_registered_model(m_record["model_id"])
+                    selected_model_obj = loaded_model
+                    selected_model_name = metadata.get("model_name", m_record["model_name"])
+                    selected_model_version = metadata.get("version", m_record["version"])
+                    selected_model_id = m_record["model_id"]
+                    task_type = metadata.get("task_type", m_record["task_type"])
+                    st.info(f"Loaded: **{selected_model_name}** | Type: **{task_type}**")
+                except Exception as exc:
+                    st.error(f"Error loading model: {exc}")
+
+        else:
+            model_file = st.file_uploader(
+                "Upload .joblib or .pkl model artifact",
+                type=["joblib", "pkl"],
+                help="Upload a fitted scikit-learn Pipeline or estimator.",
+            )
+            task_type = st.selectbox("Task type", ["classification", "regression"])
+            if model_file is not None:
+                try:
+                    bytes_io = io.BytesIO(model_file.read())
+                    selected_model_obj = joblib.load(bytes_io)
+                    selected_model_name = Path(model_file.name).stem
+                    selected_model_version = "uploaded"
+                    st.success(f"Model artifact loaded: {type(selected_model_obj).__name__}")
+                except Exception as exc:
+                    st.error(f"Could not load artifact: {exc}")
+
+    # 2. Reference / Baseline Data
+    with col_ref:
+        st.markdown("**B. Reference / Baseline Data**")
+        ref_source = st.radio("Reference Source", ["Use Demo Dataset", "Upload CSV"], horizontal=True)
+
+        ref_df = None
+        if ref_source == "Upload CSV":
+            ref_file = st.file_uploader("Upload reference baseline CSV", type=["csv"], key="ref_uploader")
+            if ref_file is not None:
+                try:
+                    raw_ref = pd.read_csv(ref_file)
+                    ref_df = extract_datetime_features(raw_ref)
+                    st.caption(f"Loaded {len(ref_df):,} baseline rows.")
+                except Exception as e:
+                    st.error(f"CSV error: {e}")
+        else:
+            demo_options = {
+                "Customer Churn Baseline (1,000 rows)": PROJECT_ROOT / "data" / "demo" / "customer_churn_reference_baseline.csv",
+                "Phase 3 General Demo (600 rows)": PROJECT_ROOT / "data" / "phase3_demo_dataset.csv",
+            }
+            available_demos = {k: v for k, v in demo_options.items() if v.is_file()}
+            if available_demos:
+                chosen_demo = st.selectbox("Select Demo Baseline", list(available_demos.keys()))
+                ref_df = pd.read_csv(available_demos[chosen_demo])
+                st.caption(f"Using {chosen_demo} ({len(ref_df):,} rows).")
+            else:
+                st.warning("Demo dataset not found. Please upload CSV.")
+
+        ref_target_col = None
+        if ref_df is not None and not ref_df.empty:
+            ref_target_col = st.selectbox(
+                "Target column (in reference data)",
+                options=list(ref_df.columns),
+                index=len(ref_df.columns) - 1,
             )
 
-        with settings_right:
-            task_type = st.selectbox(
-                "Machine learning task",
-                options=["classification", "regression"],
-                index=0,
-            )
+    # 3. Production / Inference Data
+    with col_prod:
+        st.markdown("**C. Live Production / Inference Batch**")
+        prod_source = st.radio("Production Source", ["Use Demo Batch", "Upload CSV"], horizontal=True)
 
-        with settings_extra:
-            st.metric(
-                "Features",
-                max(0, len(dataframe.columns) - 1),
+        prod_df = None
+        if prod_source == "Upload CSV":
+            prod_file = st.file_uploader(
+                "Upload new production CSV batch",
+                type=["csv"],
+                key="prod_uploader",
+                help="Upload the new batch of live inference data to monitor.",
             )
+            if prod_file is not None:
+                try:
+                    raw_prod = pd.read_csv(prod_file)
+                    prod_df = extract_datetime_features(raw_prod)
+                    st.caption(f"Loaded {len(prod_df):,} production rows.")
+                except Exception as e:
+                    st.error(f"CSV error: {e}")
+        else:
+            prod_demo_options = {
+                "Customer Churn (🚨 Drifted Batch - Younger, Lower Credit)": PROJECT_ROOT / "data" / "demo" / "customer_churn_production_drifted.csv",
+                "Customer Churn (✅ Healthy Stable Batch)": PROJECT_ROOT / "data" / "demo" / "customer_churn_production_healthy.csv",
+            }
+            available_prod_demos = {k: v for k, v in prod_demo_options.items() if v.is_file()}
+            if available_prod_demos:
+                chosen_p = st.selectbox("Select Demo Production Batch", list(available_prod_demos.keys()))
+                prod_df = pd.read_csv(available_prod_demos[chosen_p])
+                st.caption(f"Using {chosen_p} ({len(prod_df):,} rows).")
+            else:
+                st.warning("Demo production batch not found. Please upload CSV.")
 
-        with st.expander("Preview uploaded dataset"):
-            st.dataframe(
-                dataframe.head(10),
-                use_container_width=True,
-            )
+        has_ground_truth = False
+        if prod_df is not None and ref_target_col:
+            if ref_target_col in prod_df.columns:
+                has_ground_truth = st.checkbox(
+                    f"Production data includes actual '{ref_target_col}' ground truth",
+                    value=True,
+                    help="Uncheck if this is an unlabeled production batch.",
+                )
+            else:
+                st.info(f"Target '{ref_target_col}' not in production data (Unlabeled inference batch).")
 
-            st.write("Dataset information")
-            st.dataframe(
-                pd.DataFrame(
-                    {
-                        "Column": dataframe.columns,
-                        "Data type": [
-                            str(dtype) for dtype in dataframe.dtypes
-                        ],
-                        "Missing values": [
-                            int(value)
-                            for value in dataframe.isna().sum().values
-                        ],
-                        "Unique values": [
-                            int(value)
-                            for value in dataframe.nunique(dropna=False).values
-                        ],
-                    }
-                ),
-                use_container_width=True,
-                hide_index=True,
-            )
+    # Run Analysis Button
+    st.divider()
+    can_run = (selected_model_obj is not None) and (ref_df is not None) and (prod_df is not None)
 
-        run_button = st.button(
-            "⚡ Run Model Analysis",
+    col_btn, col_hint = st.columns([1, 3])
+    with col_btn:
+        start_monitoring = st.button(
+            "⚡ Monitor Model & Data",
             type="primary",
             use_container_width=True,
+            disabled=not can_run,
         )
+    with col_hint:
+        if not can_run:
+            missing_items = []
+            if selected_model_obj is None:
+                missing_items.append("model")
+            if ref_df is None:
+                missing_items.append("reference data")
+            if prod_df is None:
+                missing_items.append("production data")
+            st.caption(f"Ready when you provide: {', '.join(missing_items)}.")
+        else:
+            st.caption("Ready to run statistical drift tests, quality profiling, and evidence-based health evaluation.")
 
-        if run_button:
-            with st.spinner(
-                "Training candidates, evaluating performance and detecting drift..."
-            ):
-                try:
-                    result = run_analysis(
-                        dataframe=dataframe,
-                        target_col=target_col,
-                        task_type=task_type,
-                        test_size=test_size / 100,
-                    )
+    if start_monitoring and can_run:
+        with st.spinner("Executing real-world model monitoring analysis..."):
+            try:
+                # 1. Prepare Features & Target
+                target_col = ref_target_col
+                y_ref = ref_df[target_col] if target_col in ref_df.columns else None
+                y_reference = y_ref if y_ref is not None else pd.Series(dtype=float)
+                X_ref = ref_df.drop(columns=[target_col]) if target_col in ref_df.columns else ref_df.copy()
 
-                    st.session_state.done = True
-                    st.session_state.ref_df = dataframe.copy()
-                    st.session_state.new_df = dataframe.copy()
-                    st.session_state.champ_metrics = result["champ_metrics"]
-                    st.session_state.champ_name = result["champ_name"]
-                    st.session_state.all_results = result["all_results"]
-                    st.session_state.best_name = result["best_name"]
-                    st.session_state.best_challenger = result["best_challenger"]
-                    st.session_state.drift_report = result["drift_report"]
-                    st.session_state.target_col = target_col
-                    st.session_state.feature_cols = result["feature_cols"]
-                    st.session_state.task_type = task_type
-                    st.session_state.decision_state = result["decision_state"]
-                    st.session_state.recommended_action = result["recommended_action"]
-                    st.session_state.decision_reason = result["decision_reason"]
-                    st.session_state.performance_drop = result["performance_drop"]
-                    st.session_state.training_errors = result["training_errors"]
-                    st.session_state.analysis_result = result
-                    st.session_state.dataset_name = uploaded_file.name
+                if has_ground_truth and target_col in prod_df.columns:
+                    y_prod = prod_df[target_col]
+                    X_prod = prod_df.drop(columns=[ref_target_col])
+                else:
+                    y_prod = None
+                    X_prod = prod_df.copy()
 
+                # Align features to model expectations
+                common_features = [c for c in X_ref.columns if c in X_prod.columns]
+                if not common_features:
+                    raise ValueError("No common features between reference and production data.")
+
+                X_ref_features = X_ref[common_features].copy()
+                X_prod_features = X_prod[common_features].copy()
+
+                # Wrap model with adapter for standardized prediction and input validation
+                adapter = SklearnAdapter(
+                    model_path=selected_model_obj,
+                    expected_features=common_features,
+                    model_name=selected_model_name,
+                    version=selected_model_version,
+                )
+
+                # 2. Run Inference on Production Data
+                prod_predictions = adapter.predict(X_prod_features)
+                prod_probabilities = None
+                if adapter.task_type == "classification" and hasattr(selected_model_obj, "predict_proba"):
                     try:
-                        run_id = save_analysis_run(
-                            result,
-                            dataset_name=uploaded_file.name,
-                        )
-                        st.session_state.analysis_result["run_id"] = run_id
-                    except Exception as persistence_error:
-                        st.warning(
-                            "Analysis completed, but monitoring history "
-                            f"could not be saved: {persistence_error}"
-                        )
+                        prod_probabilities = adapter.predict_proba(X_prod_features)
+                    except Exception:
+                        pass
 
-                    st.success("Analysis completed successfully.")
+                predictions_df = pd.DataFrame({"prediction": prod_predictions})
+                if prod_probabilities is not None:
+                    predictions_df = pd.concat([predictions_df, prod_probabilities], axis=1)
 
-                except Exception as exc:
-                    st.session_state.done = False
-                    st.error(f"Analysis failed: {exc}")
+                # 3. Model Evaluation
+                evaluator = ModelEvaluator()
+                ref_eval = evaluator.evaluate(
+                    model=selected_model_obj,
+                    X=X_ref_features,
+                    y_true=y_ref,
+                    task_type=task_type,
+                ) if y_ref is not None else {"metrics": {}}
 
-                    with st.expander("Technical details"):
-                        st.code(traceback.format_exc())
+                reference_metrics = ref_eval.get("metrics", {})
+                new_metrics = {}
+                performance_drop = 0.0
 
-    except Exception as exc:
-        st.error(f"Could not read the uploaded CSV: {exc}")
+                metric_key = "f1_score" if task_type == "classification" else "rmse"
+
+                if has_ground_truth and y_prod is not None:
+                    prod_eval = evaluator.evaluate(
+                        model=selected_model_obj,
+                        X=X_prod_features,
+                        y_true=y_prod,
+                        task_type=task_type,
+                    )
+                    new_metrics = prod_eval.get("metrics", {})
+
+                    ref_score = reference_metrics.get(metric_key, 0.0)
+                    prod_score = new_metrics.get(metric_key, 0.0)
+
+                    if task_type == "classification":
+                        performance_drop = max(0.0, float(ref_score) - float(prod_score))
+                    else:
+                        # For regression (RMSE), higher error is worse
+                        performance_drop = max(0.0, float(prod_score) - float(ref_score))
+
+                # 4. Data Drift Detection
+                drift_detector = DriftDetector(significance_level=alpha_drift)
+                drift_report = drift_detector.detect(
+                    reference_df=X_ref_features,
+                    new_df=X_prod_features,
+                )
+
+                # 5. Data Quality & Schema Comparison
+                schema_report = compare_schemas(reference=X_ref_features, current=X_prod_features)
+                quality_report = validate_dataframe(df=prod_df, reference=ref_df)
+
+                # 6. Decision Engine Evaluation
+                engine = DecisionEngine(performance_drop_threshold=perf_drop_threshold)
+                decision_state, recommended_action, decision_reason = engine.evaluate(
+                    drift_report=drift_report,
+                    current_state=ModelState.HEALTHY,
+                    performance_drop=performance_drop,
+                )
+
+                # 7. Health Score & Alerts
+                run_payload = {
+                    "task_type": task_type,
+                    "model_state": decision_state.value,
+                    "recommended_action": recommended_action.value,
+                    "performance_drop": performance_drop,
+                    "drift_detected": bool(drift_report.get("overall_drift_detected", False)),
+                    "metric_name": metric_key,
+                    "metric_value": reference_metrics.get(metric_key, 0.0),
+                    "drift_report": drift_report,
+                    "reference_metrics": reference_metrics,
+                    "new_metrics": new_metrics,
+                    "has_production_labels": has_ground_truth,
+                }
+
+                health_info = evaluate_run_health(run_payload, performance_drop_threshold=perf_drop_threshold)
+                alerts = generate_alerts(run_payload, performance_drop_threshold=perf_drop_threshold)
+
+                # 8. Persist Run to SQLite
+                run_id = None
+                try:
+                    dataset_label = f"Ref:{len(ref_df)} | Prod:{len(prod_df)}"
+                    run_id = save_analysis_run(run_payload, dataset_name=dataset_label)
+                except Exception as save_err:
+                    st.warning(f"Could not persist run: {save_err}")
+
+                # 9. Store in Session State
+                st.session_state.done = True
+                st.session_state.active_model_name = selected_model_name
+                st.session_state.active_model_version = selected_model_version
+                st.session_state.active_model_id = selected_model_id
+                st.session_state.active_model_object = selected_model_obj
+                st.session_state.task_type = task_type
+                st.session_state.ref_df = ref_df
+                st.session_state.new_df = prod_df
+                st.session_state.target_col = ref_target_col
+                st.session_state.feature_cols = common_features
+                st.session_state.has_production_labels = has_ground_truth
+                st.session_state.reference_metrics = reference_metrics
+                st.session_state.new_metrics = new_metrics
+                st.session_state.performance_drop = performance_drop
+                st.session_state.drift_report = drift_report
+                st.session_state.quality_report = quality_report
+                st.session_state.schema_report = schema_report
+                st.session_state.decision_state = decision_state
+                st.session_state.recommended_action = recommended_action
+                st.session_state.decision_reason = decision_reason
+                st.session_state.health_score = health_info.get("health_score", 100)
+                st.session_state.health_label = health_info.get("health_label", "Healthy")
+                st.session_state.alerts = alerts
+                st.session_state.predictions_df = predictions_df
+
+                # Data for Lifecycle Retraining Page
+                analysis_result = {
+                    "run_id": run_id,
+                    "task_type": task_type,
+                    "state": decision_state,
+                    "action": recommended_action,
+                    "recommended_action": recommended_action,
+                    "decision_state": decision_state,
+                    "decision_reason": decision_reason,
+                    "performance_drop": performance_drop,
+                    "primary_metric": metric_key,
+                    "metric_value": reference_metrics.get(metric_key, 0.0),
+                    "reference_metrics": reference_metrics,
+                    "new_metrics": new_metrics,
+                    "drift_report": drift_report,
+                    "feature_cols": common_features,
+                    "target_col": target_col,
+                    "X_reference": X_ref_features,
+                    "X_new": X_prod_features,
+                    "y_reference": y_reference.copy(),
+                    "y_new": y_prod if y_prod is not None else pd.Series(dtype=float),
+                }
+
+                st.session_state.analysis_result = analysis_result
+                st.session_state.model_pulse_result = analysis_result
+
+                st.success("Analysis complete! Real-world monitoring dashboard generated below.")
+
+            except Exception as exc:
+                st.error(f"Monitoring execution failed: {exc}")
+                with st.expander("Diagnostic Traceback"):
+                    st.code(traceback.format_exc())
 
 
 # ============================================================
-# RESULTS DASHBOARD
+# WORKFLOW B: BOOTSTRAP / TRAIN INITIAL MODEL
 # ============================================================
 
-if st.session_state.done:
-    result = st.session_state.analysis_result
+else:
+    st.subheader("🛠️ Train & Register Initial Model (Cold Start)")
+    st.caption("Upload your training dataset to train candidate models, select the highest-performing pipeline, and register it as Champion.")
 
+    col_b1, col_b2 = st.columns(2)
+
+    with col_b1:
+        train_file = st.file_uploader("Upload Training Dataset (CSV)", type=["csv"], key="bootstrap_uploader")
+        train_df = None
+        if train_file is not None:
+            try:
+                raw_train = pd.read_csv(train_file)
+                train_df = extract_datetime_features(raw_train)
+                st.success(f"Loaded {len(train_df):,} rows · {len(train_df.columns)} columns")
+            except Exception as e:
+                st.error(f"Error reading CSV: {e}")
+
+    with col_b2:
+        if train_df is not None and not train_df.empty:
+            target_candidate = st.selectbox(
+                "Select Target Column",
+                options=list(train_df.columns),
+                index=len(train_df.columns) - 1,
+            )
+            bootstrap_task = st.selectbox("Task Type", ["classification", "regression"])
+            model_base_name = st.text_input("Model Name", value=f"{Path(train_file.name).stem}_model")
+
+            if st.button("🚀 Train & Register Champion", type="primary"):
+                with st.spinner("Training scikit-learn candidate models with leakage-safe preprocessing..."):
+                    try:
+                        X_train_raw = train_df.drop(columns=[target_candidate])
+                        y_train_raw = train_df[target_candidate]
+
+                        trainer = CandidateTrainer()
+                        train_result = trainer.train_candidates(
+                            X=X_train_raw,
+                            y=y_train_raw,
+                            task_type=bootstrap_task,
+                        )
+
+                        best = train_result.get("best_candidate")
+                        if not best:
+                            raise RuntimeError("No candidate model passed validation.")
+
+                        st.success(f"Best Candidate: **{best['name']}** with primary metric score: **{best['score']:.4f}**")
+
+                        # Register model in registry
+                        version_str = f"v_{datetime.now().strftime('%Y%m%d_%H%M%S')}"
+                        new_id = register_model(
+                            model_name=model_base_name,
+                            version=version_str,
+                            artifact_path=best["model_path"],
+                            task_type=bootstrap_task,
+                            metric_name=train_result.get("primary_metric"),
+                            metric_value=best["score"],
+                            notes="Initial champion trained via Model Pulse Bootstrap",
+                        )
+
+                        # Promote to champion
+                        promote_model(new_id)
+                        st.balloons()
+                        st.success(f"Successfully registered and promoted **{model_base_name}** ({version_str}) as active champion!")
+
+                        st.info("You can now switch to '⚡ Monitor Existing Model' mode in the sidebar to monitor this model against live production batches.")
+
+                    except Exception as e:
+                        st.error(f"Training failed: {e}")
+                        with st.expander("Traceback"):
+                            st.code(traceback.format_exc())
+
+
+# ============================================================
+# RESULTS DASHBOARD (WHEN ANALYSIS IS COMPLETE)
+# ============================================================
+
+if st.session_state.done and st.session_state.workflow_mode == "monitor":
     st.divider()
-    st.markdown(
-        '<div class="section-heading">Monitoring overview</div>',
-        unsafe_allow_html=True,
-    )
 
-    state_text = get_decision_text(st.session_state.decision_state)
-    action_text = get_decision_text(st.session_state.recommended_action)
+    state_str = str(getattr(st.session_state.decision_state, "value", st.session_state.decision_state)).upper()
+    action_str = str(getattr(st.session_state.recommended_action, "value", st.session_state.recommended_action)).upper()
+    badge_cls = get_badge_class(state_str)
 
-    drift_flag = drift_detected(st.session_state.drift_report)
+    drift_rep = st.session_state.drift_report or {}
+    drift_detected_flag = bool(drift_rep.get("overall_drift_detected", False))
+    drifted_count = len(drift_rep.get("drifted_features", []))
+    total_features = drift_rep.get("total_features", len(st.session_state.feature_cols))
 
-    metric_key = (
-        "f1_score"
-        if st.session_state.task_type == "classification"
-        else "r2_score"
-    )
-
-    primary_value = st.session_state.champ_metrics.get(
-        metric_key,
-        0.0,
-    )
-
-    k1, k2, k3, k4 = st.columns(4)
+    # Top KPI Cards
+    k1, k2, k3, k4, k5 = st.columns(5)
 
     with k1:
-        st.metric(
-            "Champion model",
-            st.session_state.champ_name,
-        )
-
-    with k2:
-        st.metric(
-            "Primary performance",
-            f"{primary_value:.4f}",
-        )
-
-    with k3:
-        st.metric(
-            "Performance drop",
-            f"{st.session_state.performance_drop:.4f}",
-        )
-
-    with k4:
-        st.metric(
-            "Data drift",
-            "Detected" if drift_flag else "Not detected",
-        )
-
-    st.markdown("### Model health decision")
-
-    decision_col, action_col = st.columns(2)
-
-    with decision_col:
         st.markdown(
             f"""
             <div class="info-card">
-                <div class="info-label">CURRENT MODEL STATE</div>
-                <div class="info-value">{state_text}</div>
-                <div class="info-description">
-                    {status_description(state_text)}
-                </div>
+                <div class="info-label">ACTIVE MODEL</div>
+                <div class="info-value">{st.session_state.active_model_name}</div>
+                <div class="info-description">Ver: {st.session_state.active_model_version}</div>
             </div>
             """,
             unsafe_allow_html=True,
         )
 
-    with action_col:
+    with k2:
+        st.markdown(
+            f"""
+            <div class="info-card">
+                <div class="info-label">DECISION STATE</div>
+                <div class="info-value"><span class="status-badge {badge_cls}">{state_str}</span></div>
+                <div class="info-description">{st.session_state.decision_reason[:45]}...</div>
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
+
+    with k3:
         st.markdown(
             f"""
             <div class="info-card">
                 <div class="info-label">RECOMMENDED ACTION</div>
-                <div class="info-value">{action_text}</div>
-                <div class="info-description">
-                    {st.session_state.decision_reason}
-                </div>
+                <div class="info-value" style="font-size: 1.15rem; color: #35d5e8;">{action_str}</div>
+                <div class="info-description">Engine advisory</div>
             </div>
             """,
             unsafe_allow_html=True,
         )
 
-    st.divider()
+    with k4:
+        st.markdown(
+            f"""
+            <div class="info-card">
+                <div class="info-label">DATA DRIFT</div>
+                <div class="info-value" style="color: {'#fb7185' if drift_detected_flag else '#36d399'};">
+                    {'DETECTED' if drift_detected_flag else 'STABLE'}
+                </div>
+                <div class="info-description">{drifted_count} of {total_features} features drifted</div>
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
 
-    # ========================================================
-    # TABS
-    # ========================================================
+    with k5:
+        score_color = "#36d399" if st.session_state.health_score >= 80 else ("#fbbf24" if st.session_state.health_score >= 60 else "#fb7185")
+        st.markdown(
+            f"""
+            <div class="info-card">
+                <div class="info-label">HEALTH SCORE</div>
+                <div class="info-value" style="color: {score_color};">{st.session_state.health_score:.0f} / 100</div>
+                <div class="info-description">{st.session_state.health_label}</div>
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
 
-    tab_performance, tab_models, tab_drift, tab_features, tab_quality = st.tabs(
+    # Active Alerts Banner
+    if st.session_state.alerts:
+        with st.expander(f"⚠️ Active Alerts ({len(st.session_state.alerts)})", expanded=(state_str in {"DEGRADED", "DATA_QUALITY_ISSUE"})):
+            for alert in st.session_state.alerts:
+                sev = alert.get("severity", "INFO")
+                if sev == "CRITICAL":
+                    st.error(f"**[{alert.get('code')}] {alert.get('title')}**: {alert.get('message')}")
+                elif sev == "WARNING":
+                    st.warning(f"**[{alert.get('code')}] {alert.get('title')}**: {alert.get('message')}")
+                else:
+                    st.info(f"**[{alert.get('code')}] {alert.get('title')}**: {alert.get('message')}")
+
+    # Detailed Analysis Tabs
+    tab_perf, tab_drift, tab_quality, tab_features, tab_actions = st.tabs(
         [
-            "📈 Performance",
-            "🏆 Model comparison",
-            "🔍 Drift analysis",
-            "🧩 Feature explorer",
-            "📋 Data quality & preview",
+            "📈 Performance & Predictions",
+            "🔍 Feature Drift Analysis",
+            "🛡️ Data Quality & Schema",
+            "🧩 Feature Explorer",
+            "🚀 Retraining & Lifecycle",
         ]
     )
 
-    # --------------------------------------------------------
-    # PERFORMANCE
-    # --------------------------------------------------------
+    # 1. Performance & Predictions Tab
+    with tab_perf:
+        st.markdown("### Model Performance & Production Predictions")
 
-    with tab_performance:
-        st.markdown("### Champion performance")
+        if st.session_state.has_production_labels and st.session_state.new_metrics:
+            st.markdown("#### Baseline vs. Live Production Performance")
+            ref_m = st.session_state.reference_metrics
+            new_m = st.session_state.new_metrics
 
-        reference_metrics = result.get("reference_metrics", {})
-        new_metrics = result.get("new_metrics", {})
+            all_keys = list(set(list(ref_m.keys()) + list(new_m.keys())))
+            comp_rows = []
+            for k in sorted(all_keys):
+                rv = ref_m.get(k)
+                nv = new_m.get(k)
+                drop = ""
+                if isinstance(rv, (int, float)) and isinstance(nv, (int, float)):
+                    diff = nv - rv
+                    drop = f"{diff:+.4f}"
+                comp_rows.append({
+                    "Metric": k,
+                    "Reference Baseline": safe_format(rv),
+                    "Production Batch": safe_format(nv),
+                    "Change": drop,
+                })
 
-        metric_names = list(reference_metrics.keys())
+            st.dataframe(pd.DataFrame(comp_rows), use_container_width=True, hide_index=True)
 
-        if metric_names:
-            comparison = pd.DataFrame(
-                {
-                    "Metric": metric_names,
-                    "Reference": [
-                        reference_metrics[name] for name in metric_names
-                    ],
-                    "New data": [
-                        new_metrics.get(name, np.nan)
-                        for name in metric_names
-                    ],
-                }
-            )
+            # Chart comparison
+            chart_data = []
+            for k in sorted(all_keys):
+                if k in ref_m and isinstance(ref_m[k], (int, float)):
+                    chart_data.append({"Metric": k, "Dataset": "Reference Baseline", "Value": float(ref_m[k])})
+                if k in new_m and isinstance(new_m[k], (int, float)):
+                    chart_data.append({"Metric": k, "Dataset": "Live Production", "Value": float(new_m[k])})
 
-            st.dataframe(
-                comparison,
-                use_container_width=True,
-                hide_index=True,
-            )
-
-            long_comparison = comparison.melt(
-                id_vars="Metric",
-                var_name="Dataset",
-                value_name="Value",
-            )
-
-            fig = px.bar(
-                long_comparison,
-                x="Metric",
-                y="Value",
-                color="Dataset",
-                barmode="group",
-                template="plotly_dark",
-                title="Reference vs new data performance",
-            )
-
-            fig.update_layout(
-                paper_bgcolor="rgba(0,0,0,0)",
-                plot_bgcolor="rgba(0,0,0,0)",
-                legend_title="",
-            )
-
-            st.plotly_chart(fig, use_container_width=True)
-
-        else:
-            st.info("No performance metrics are available.")
-
-        st.caption(
-            "Performance comparisons use the same champion model "
-            "evaluated on separate reference and new-data partitions."
-        )
-
-    # --------------------------------------------------------
-    # MODEL COMPARISON
-    # --------------------------------------------------------
-
-    with tab_models:
-        st.markdown("### Champion vs challenger models")
-
-        model_results = st.session_state.all_results
-
-        if model_results:
-            model_table = pd.DataFrame(model_results).T
-            model_table.index.name = "Model"
-            model_table = model_table.reset_index()
-
-            st.dataframe(
-                model_table,
-                use_container_width=True,
-                hide_index=True,
-            )
-
-            if metric_key in model_table.columns:
+            if chart_data:
                 fig = px.bar(
-                    model_table,
-                    x="Model",
-                    y=metric_key,
-                    color="Model",
+                    pd.DataFrame(chart_data),
+                    x="Metric",
+                    y="Value",
+                    color="Dataset",
+                    barmode="group",
                     template="plotly_dark",
-                    title=f"Candidate comparison · {metric_key}",
+                    title="Metric Comparison: Baseline vs Production",
+                    color_discrete_map={"Reference Baseline": "#5685ff", "Live Production": "#35d5e8"},
                 )
-
-                fig.update_layout(
-                    showlegend=False,
-                    paper_bgcolor="rgba(0,0,0,0)",
-                    plot_bgcolor="rgba(0,0,0,0)",
-                )
-
+                fig.update_layout(paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)")
                 st.plotly_chart(fig, use_container_width=True)
 
-            st.success(
-                f"Selected champion: {st.session_state.best_name}"
-            )
-
         else:
-            st.info("No candidate model results are available.")
+            st.info("ℹ️ Live production batch was unlabeled. Displaying model prediction distribution across the batch:")
 
-        if st.session_state.training_errors:
-            with st.expander("Models with training errors"):
-                for name, error in st.session_state.training_errors.items():
-                    st.warning(f"{name}: {error}")
+            preds_df = st.session_state.predictions_df
+            if preds_df is not None and not preds_df.empty:
+                c_p1, c_p2 = st.columns([1, 2])
 
-    # --------------------------------------------------------
-    # DRIFT ANALYSIS
-    # --------------------------------------------------------
+                with c_p1:
+                    st.metric("Total Batch Predictions", f"{len(preds_df):,}")
+                    if st.session_state.task_type == "classification":
+                        counts = preds_df["prediction"].value_counts().reset_index()
+                        counts.columns = ["Class", "Count"]
+                        st.dataframe(counts, use_container_width=True, hide_index=True)
 
+                with c_p2:
+                    if st.session_state.task_type == "classification":
+                        fig_pred = px.pie(
+                            counts,
+                            names="Class",
+                            values="Count",
+                            title="Predicted Class Distribution (Production Batch)",
+                            template="plotly_dark",
+                            hole=0.45,
+                        )
+                    else:
+                        fig_pred = px.histogram(
+                            preds_df,
+                            x="prediction",
+                            nbins=40,
+                            title="Regression Prediction Output Distribution",
+                            template="plotly_dark",
+                            color_discrete_sequence=["#35d5e8"],
+                        )
+                    fig_pred.update_layout(paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)")
+                    st.plotly_chart(fig_pred, use_container_width=True)
+
+                with st.expander("Preview Live Batch Predictions"):
+                    st.dataframe(preds_df.head(50), use_container_width=True)
+
+    # 2. Drift Analysis Tab
     with tab_drift:
-        st.markdown("### Data drift report")
+        st.markdown("### Statistical Feature Drift Detection")
+        st.caption("Numerical features evaluated with Kolmogorov-Smirnov test + Benjamini-Hochberg FDR correction. Categorical features evaluated with Total Variation Distance.")
 
-        report = get_drift_summary(
-            st.session_state.drift_report
+        feat_details = drift_rep.get("feature_details", {})
+        if feat_details:
+            drift_rows = []
+            for f_name, d_info in feat_details.items():
+                if not isinstance(d_info, dict):
+                    continue
+                drift_rows.append({
+                    "Feature": f_name,
+                    "Type": d_info.get("type", "unknown"),
+                    "Test": d_info.get("test", "N/A"),
+                    "Statistic": safe_format(d_info.get("statistic")),
+                    "p-value": safe_format(d_info.get("p_value")),
+                    "Adj p-value (BH)": safe_format(d_info.get("adjusted_p_value")),
+                    "Drift Status": "🚨 DRIFTED" if d_info.get("is_drifted") else "✅ Stable",
+                })
+
+            drift_table = pd.DataFrame(drift_rows)
+            st.dataframe(drift_table, use_container_width=True, hide_index=True)
+
+            # Drifted summary bar chart
+            drifted_list = [r["Feature"] for r in drift_rows if "DRIFTED" in r["Drift Status"]]
+            if drifted_list:
+                st.warning(f"Drift detected in {len(drifted_list)} feature(s): {', '.join(drifted_list)}")
+            else:
+                st.success("All features are statistically stable within confidence thresholds.")
+        else:
+            st.info("No feature drift details available.")
+
+    # 3. Data Quality & Schema Tab
+    with tab_quality:
+        st.markdown("### Schema Integrity & Quality Checks")
+
+        s_rep = st.session_state.schema_report or {}
+        q_rep = st.session_state.quality_report or {}
+
+        c_q1, c_q2 = st.columns(2)
+        with c_q1:
+            st.markdown("#### Schema Diff")
+            missing_cols = s_rep.get("missing_columns", [])
+            extra_cols = s_rep.get("extra_columns", [])
+            dtype_changes = s_rep.get("dtype_changes", [])
+
+            if not missing_cols and not extra_cols and not dtype_changes:
+                st.success("✅ Schema perfectly matches reference baseline.")
+            else:
+                if missing_cols:
+                    st.error(f"Missing Columns in Production: {missing_cols}")
+                if extra_cols:
+                    st.info(f"Extra Columns in Production: {extra_cols}")
+                if dtype_changes:
+                    st.warning(f"Data Type Changes: {dtype_changes}")
+
+        with c_q2:
+            st.markdown("#### Quality Issues Identified")
+            issues = q_rep.get("issues", [])
+            if not issues:
+                st.success("✅ No critical data quality issues identified.")
+            else:
+                for iss in issues[:8]:
+                    st.warning(f"[{iss.get('severity')}] {iss.get('code')}: {iss.get('message')}")
+
+    # 4. Feature Explorer Tab
+    with tab_features:
+        st.markdown("### Feature Distribution Explorer")
+        st.caption("Visually compare baseline distribution vs live production batch for any feature.")
+
+        feat_options = st.session_state.feature_cols
+        if feat_options:
+            chosen_feat = st.selectbox("Select Feature to Compare", feat_options)
+
+            ref_vals = st.session_state.ref_df[chosen_feat].dropna() if chosen_feat in st.session_state.ref_df else None
+            prod_vals = st.session_state.new_df[chosen_feat].dropna() if chosen_feat in st.session_state.new_df else None
+
+            if ref_vals is not None and prod_vals is not None:
+                if pd.api.types.is_numeric_dtype(ref_vals):
+                    df_plot = pd.concat([
+                        pd.DataFrame({"Value": ref_vals, "Dataset": "Reference Baseline"}),
+                        pd.DataFrame({"Value": prod_vals, "Dataset": "Live Production"}),
+                    ])
+                    fig_dist = px.histogram(
+                        df_plot,
+                        x="Value",
+                        color="Dataset",
+                        barmode="overlay",
+                        nbins=40,
+                        opacity=0.65,
+                        template="plotly_dark",
+                        title=f"Distribution Comparison · {chosen_feat}",
+                        color_discrete_map={"Reference Baseline": "#5685ff", "Live Production": "#35d5e8"},
+                    )
+                    fig_dist.update_layout(paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)")
+                    st.plotly_chart(fig_dist, use_container_width=True)
+
+                else:
+                    df_cat = pd.concat([
+                        pd.DataFrame({"Category": ref_vals.astype(str), "Dataset": "Reference Baseline"}),
+                        pd.DataFrame({"Category": prod_vals.astype(str), "Dataset": "Live Production"}),
+                    ])
+                    counts = df_cat.groupby(["Category", "Dataset"]).size().reset_index(name="Count")
+                    fig_cat = px.bar(
+                        counts,
+                        x="Category",
+                        y="Count",
+                        color="Dataset",
+                        barmode="group",
+                        template="plotly_dark",
+                        title=f"Category Distribution · {chosen_feat}",
+                        color_discrete_map={"Reference Baseline": "#5685ff", "Live Production": "#35d5e8"},
+                    )
+                    fig_cat.update_layout(paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)")
+                    st.plotly_chart(fig_cat, use_container_width=True)
+
+    # 5. Retraining & Lifecycle Action Tab
+    with tab_actions:
+        st.markdown("### Evidence-Based Lifecycle Actions")
+        st.markdown(
+            f"""
+            <div class="info-card">
+                <div class="info-label">DECISION ENGINE ADVISORY</div>
+                <div class="info-value">{action_str}</div>
+                <div class="info-description">{st.session_state.decision_reason}</div>
+            </div>
+            """,
+            unsafe_allow_html=True,
         )
 
-        if not report:
-            st.info("No drift report is available.")
+        if action_str == "TRIGGER_RETRAIN":
+            st.error("🚨 Model performance or data drift has exceeded degradation tolerance. Retraining is recommended.")
+            st.markdown(
+                """
+                **Next Steps:**
+                1. Navigate to **Page 6: Model Lifecycle Control** in the sidebar.
+                2. Run evidence-based retraining to train challenger pipelines.
+                3. The platform will automatically evaluate challengers against the champion metric gate and manage safe promotion.
+                """
+            )
+        elif action_str == "INVESTIGATE_DATA":
+            st.warning("⚠️ Critical schema or data quality issues detected in the incoming batch. Correct the data pipeline before trusting predictions.")
+        elif action_str == "MONITOR_CLOSELY":
+            st.info("ℹ️ Feature drift detected, but model performance remains stable. Continue monitoring without unnecessary retraining.")
         else:
-            overall = drift_detected(report)
+            st.success("✅ Model and data are healthy. No operational interventions required.")
 
-            if overall:
-                st.warning("Overall drift was detected.")
-            else:
-                st.success("No overall drift was detected.")
+        st.divider()
+        # Export Analysis Summary
+        summary_df = pd.DataFrame([{
+            "Model Name": st.session_state.active_model_name,
+            "Model Version": st.session_state.active_model_version,
+            "Task Type": st.session_state.task_type,
+            "Health State": state_str,
+            "Recommended Action": action_str,
+            "Performance Drop": st.session_state.performance_drop,
+            "Drift Detected": drift_detected_flag,
+            "Drifted Features Count": drifted_count,
+            "Timestamp": datetime.now().isoformat(),
+        }])
 
-            if "overall_drift_detected" in report:
-                st.metric(
-                    "Overall drift status",
-                    "Detected" if report["overall_drift_detected"] else "Stable",
-                )
-
-            if "schema_errors" in report:
-                st.write("Schema errors")
-                st.write(report.get("schema_errors", []))
-
-            if "missing_features" in report:
-                st.write("Missing features")
-                st.write(report.get("missing_features", []))
-
-            if "feature_details" in report:
-                details = report["feature_details"]
-
-                if isinstance(details, dict) and details:
-                    rows = []
-
-                    for feature, information in details.items():
-                        if isinstance(information, dict):
-                            rows.append(
-                                {
-                                    "Feature": feature,
-                                    **information,
-                                }
-                            )
-                        else:
-                            rows.append(
-                                {
-                                    "Feature": feature,
-                                    "Details": str(information),
-                                }
-                            )
-
-                    st.dataframe(
-                        pd.DataFrame(rows),
-                        use_container_width=True,
-                        hide_index=True,
-                    )
-
-            with st.expander("Full drift report"):
-                st.json(report)
-
-    # --------------------------------------------------------
-    # FEATURE EXPLORER
-    # --------------------------------------------------------
-
-    with tab_features:
-        st.markdown("### Feature explorer")
-
-        original_data = st.session_state.ref_df
-        feature_columns = st.session_state.feature_cols
-
-        if original_data is not None and feature_columns:
-            selected_feature = st.selectbox(
-                "Choose a feature",
-                options=feature_columns,
-            )
-
-            feature_data = original_data[selected_feature]
-
-            left, right = st.columns(2)
-
-            with left:
-                st.metric(
-                    "Unique values",
-                    int(feature_data.nunique(dropna=True)),
-                )
-
-            with right:
-                st.metric(
-                    "Missing values",
-                    int(feature_data.isna().sum()),
-                )
-
-            if pd.api.types.is_numeric_dtype(feature_data):
-                fig = px.histogram(
-                    original_data,
-                    x=selected_feature,
-                    nbins=35,
-                    template="plotly_dark",
-                    title=f"Distribution of {selected_feature}",
-                )
-            else:
-                counts = (
-                    feature_data.astype(str)
-                    .value_counts()
-                    .head(20)
-                    .reset_index()
-                )
-                counts.columns = ["Value", "Count"]
-
-                fig = px.bar(
-                    counts,
-                    x="Value",
-                    y="Count",
-                    template="plotly_dark",
-                    title=f"Top values · {selected_feature}",
-                )
-
-            fig.update_layout(
-                paper_bgcolor="rgba(0,0,0,0)",
-                plot_bgcolor="rgba(0,0,0,0)",
-            )
-
-            st.plotly_chart(fig, use_container_width=True)
-
-            st.write("Feature statistics")
-
-            if pd.api.types.is_numeric_dtype(feature_data):
-                st.dataframe(
-                    feature_data.describe().to_frame("Value"),
-                    use_container_width=True,
-                )
-            else:
-                st.dataframe(
-                    feature_data.astype(str)
-                    .value_counts()
-                    .head(20)
-                    .rename("Count")
-                    .to_frame(),
-                    use_container_width=True,
-                )
-
-    # --------------------------------------------------------
-    # DATA QUALITY
-    # --------------------------------------------------------
-
-    with tab_quality:
-        st.markdown("### Dataset quality")
-
-        original_data = st.session_state.ref_df
-
-        if original_data is not None:
-            total_cells = original_data.size
-            missing_cells = int(original_data.isna().sum().sum())
-
-            completeness = (
-                100 * (1 - missing_cells / total_cells)
-                if total_cells
-                else 0
-            )
-
-            q1, q2, q3, q4 = st.columns(4)
-
-            with q1:
-                st.metric("Total rows", f"{len(original_data):,}")
-
-            with q2:
-                st.metric("Total columns", len(original_data.columns))
-
-            with q3:
-                st.metric("Missing values", f"{missing_cells:,}")
-
-            with q4:
-                st.metric("Completeness", f"{completeness:.2f}%")
-
-            quality_rows = []
-
-            for column in original_data.columns:
-                series = original_data[column]
-
-                quality_rows.append(
-                    {
-                        "Column": column,
-                        "Data type": str(series.dtype),
-                        "Missing": int(series.isna().sum()),
-                        "Missing %": round(
-                            float(series.isna().mean() * 100),
-                            2,
-                        ),
-                        "Unique": int(series.nunique(dropna=True)),
-                    }
-                )
-
-            st.dataframe(
-                pd.DataFrame(quality_rows),
-                use_container_width=True,
-                hide_index=True,
-            )
-
-            st.markdown("### Dataset preview")
-
-            st.dataframe(
-                original_data.head(30),
-                use_container_width=True,
-                hide_index=True,
-            )
-
-    # ========================================================
-    # EXPORT
-    # ========================================================
-
-    st.divider()
-
-    st.markdown("### Analysis report")
-
-    report_download = pd.DataFrame(
-        [
-            {
-                "Dataset": st.session_state.dataset_name,
-                "Task": st.session_state.task_type,
-                "Target": st.session_state.target_col,
-                "Champion": st.session_state.champ_name,
-                "Model state": state_text,
-                "Recommended action": action_text,
-                "Performance drop": st.session_state.performance_drop,
-                "Drift detected": drift_flag,
-            }
-        ]
-    )
-
-    st.download_button(
-        "Download analysis summary",
-        data=report_download.to_csv(index=False).encode("utf-8"),
-        file_name="model_pulse_analysis.csv",
-        mime="text/csv",
-    )
+        st.download_button(
+            "📥 Download Analysis Summary CSV",
+            data=summary_df.to_csv(index=False).encode("utf-8"),
+            file_name="model_pulse_monitoring_summary.csv",
+            mime="text/csv",
+        )
 
 
 # ============================================================
-# EMPTY STATE
+# EMPTY STATE (WHEN NO ANALYSIS HAS BEEN RUN)
 # ============================================================
 
-else:
+elif not st.session_state.done and st.session_state.workflow_mode == "monitor":
     st.markdown(
         """
         <div class="info-card">
-            <div class="eyebrow">GET STARTED</div>
-            <div class="info-value">Your monitoring workspace is ready.</div>
+            <div class="info-label">GET STARTED</div>
+            <div class="info-value">Real-World Model Monitoring Workspace Ready</div>
             <div class="info-description">
-                Upload a CSV dataset to train candidate models,
-                evaluate performance, inspect data drift and
-                generate a model health decision.
+                1. Select your <b>Champion Model</b> from the Registry (or upload a pre-trained model file).<br/>
+                2. Provide your <b>Reference Baseline Data</b> (e.g. training set baseline).<br/>
+                3. Upload a <b>Live Production Batch</b> to inspect for feature drift, data quality anomalies, and performance drop.
             </div>
         </div>
         """,
@@ -1381,12 +1214,11 @@ else:
 # ============================================================
 
 st.divider()
-
 st.markdown(
     """
     <div style="text-align:center; color:#71839d; font-size:12px; padding:12px;">
-        <strong style="color:#48d8e9;">MODEL PULSE</strong>
-        &nbsp; · &nbsp; Intelligent ML Monitoring & Lifecycle Platform
+        <strong style="color:#35d5e8;">MODEL PULSE</strong>
+        &nbsp; · &nbsp; Production Machine Learning Monitoring &amp; Governance
     </div>
     """,
     unsafe_allow_html=True,
