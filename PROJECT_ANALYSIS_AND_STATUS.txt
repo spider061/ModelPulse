@@ -82,9 +82,14 @@ What remains is the cloud hand-off:
 4. Verify the 5-point live checklist on the Render URL.
 
 --------------------------------------------------------------------------------
-4. FINAL STATE
+4. FINAL STATE & LIVE DEPLOYMENT
 --------------------------------------------------------------------------------
-1. Zero-Touch Cold Start:
+1. Live Cloud URL (Active on Render Free Tier):
+   https://model-pulse-xfyf.onrender.com
+   - Health Probe: https://model-pulse-xfyf.onrender.com/_stcore/health (HTTP 200 OK)
+   - Status: Deployed & Online 24/7 (with automatic spin-down / cold-start auto-seeding).
+
+2. Zero-Touch Cold Start:
    - Whenever Render wakes up from idle spin-down, the app automatically initializes
      the SQLite database, trains the champion model, and registers it in 0.38 seconds.
 2. Lightweight & Memory-Safe:
